@@ -98,33 +98,34 @@ class ProblemContext:
         
     def _init_operators(self):
         """Initialize operator definitions."""
+        divide = self.config.strict_divide if self.config.division_mode == "strict" else self.config.divide
         # Define zeros array
         self.zeros = np.zeros(self.u.shape)
         
         # Define operators (from setup.py)
         self.ALL = np.array([
             ['+', 2, np.add], ['-', 2, np.subtract], ['*', 2, np.multiply], 
-            ['/', 2, self.config.divide], ['d', 2, Diff], ['d^2', 2, Diff2], 
+            ['/', 2, divide], ['d', 2, Diff], ['d^2', 2, Diff2],
             ['u', 0, self.u], ['x', 0, self.x], ['ux', 0, None],  # ux will be set after calculation
             ['0', 0, self.zeros], ['^2', 1, np.square], ['^3', 1, self._cubic]
         ], dtype=object)
         
         self.OPS = np.array([
             ['+', 2, np.add], ['-', 2, np.subtract], ['*', 2, np.multiply], 
-            ['/', 2, self.config.divide], ['d', 2, Diff], ['d^2', 2, Diff2], 
+            ['/', 2, divide], ['d', 2, Diff], ['d^2', 2, Diff2],
             ['^2', 1, np.square], ['^3', 1, self._cubic]
         ], dtype=object)
         
         self.ROOT = np.array([
             ['*', 2, np.multiply], ['d', 2, Diff], ['d^2', 2, Diff2], 
-            ['/', 2, self.config.divide], ['^2', 1, np.square], ['^3', 1, self._cubic]
+            ['/', 2, divide], ['^2', 1, np.square], ['^3', 1, self._cubic]
         ], dtype=object)
         
         self.OP1 = np.array([['^2', 1, np.square], ['^3', 1, self._cubic]], dtype=object)
         
         self.OP2 = np.array([
             ['+', 2, np.add], ['-', 2, np.subtract], ['*', 2, np.multiply], 
-            ['/', 2, self.config.divide], ['d', 2, Diff], ['d^2', 2, Diff2]
+            ['/', 2, divide], ['d', 2, Diff], ['d^2', 2, Diff2]
         ], dtype=object)
         
         self.VARS = np.array([

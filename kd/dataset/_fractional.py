@@ -15,25 +15,25 @@ ROOT = Path(__file__).resolve().parent
 FDE_RESPONSE_PROTOCOL_VERSION = "fde-response-v1"
 FDE_PDE_PROTOCOL_VERSION = "fde-pde-diagnostic-v1"
 FDE_SPECS = {
-    "fde_creep": {"path": "FDE/data/creep.mat", "keys": ("t", "ex"), "layout": "curve"},
-    "fde_silt": {"path": "FDE/data/silt.mat", "keys": ("t", "ex"), "layout": "curve"},
+    "fde_creep": {"path": "data/fde/creep.mat", "keys": ("t", "ex"), "layout": "curve"},
+    "fde_silt": {"path": "data/fde/silt.mat", "keys": ("t", "ex"), "layout": "curve"},
     "fde_pt_fade": {
-        "path": "FDE/data/pt_fade.mat",
+        "path": "data/fde/pt_fade.mat",
         "keys": ("x_lin", "t_det", "un"),
         "layout": "tx",
     },
     "fde_pt_fde": {
-        "path": "FDE/data/pt_fde.mat",
+        "path": "data/fde/pt_fde.mat",
         "keys": ("x_lin", "t_det", "un"),
         "layout": "tx",
     },
     "fde_tsfade_fft": {
-        "path": "FDE/data/tsfade_fft.mat",
+        "path": "data/fde/tsfade_fft.mat",
         "keys": ("x", "t", "Exact"),
         "layout": "tx",
     },
-    "fde_convection_diffusion": {"path": "FDE/data/Convection_diffusion.dat", "layout": None},
-    "fde_ground_water_flow": {"path": "FDE/data/Ground_water_flow.dat", "layout": None},
+    "fde_convection_diffusion": {"path": "data/fde/Convection_diffusion.dat", "layout": None},
+    "fde_ground_water_flow": {"path": "data/fde/Ground_water_flow.dat", "layout": None},
 }
 FDE_READY_DATASETS = tuple(name for name, spec in FDE_SPECS.items() if spec["layout"])
 FDE_PDE_SPECS = {
@@ -52,7 +52,7 @@ def response_evidence(name):
     """Source declarations without opening optional assets."""
     spec = FDE_SPECS[name]
     evidence = {
-        "archive": "FDE.zip",
+        "archive": "data/fde/FDE.zip",
         "source_path": spec["path"],
         "coordinate_status": "embedded" if spec["layout"] else "requires_explicit_coordinates",
         "source_layout": spec["layout"],
@@ -64,7 +64,7 @@ def response_evidence(name):
         "response_protocol_version": FDE_RESPONSE_PROTOCOL_VERSION,
     }
     if name == "fde_tsfade_fft":
-        evidence["rounded_observation_alias"] = "FDE/data/tsfade_fft.dat"
+        evidence["rounded_observation_alias"] = "data/fde/tsfade_fft.dat"
         evidence["coordinate_conflict"] = (
             "Embedded x,t include endpoints 30,15; plotting-script arange grids exclude them. "
             "Use embedded MAT coordinates without resampling."

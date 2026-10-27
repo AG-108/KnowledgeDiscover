@@ -61,6 +61,7 @@ nosetests.xml
 /reports/
 /.codex/
 /.claude/
+/codex-session-*.md
 .env
 .env.*
 !.env.example
@@ -116,20 +117,21 @@ tmp_physo*
 /examples/physo_res/
 /kd/model/DeepSymbolicOptimization/config/
 
-# Optional data and reference checkouts: see docs/data.md.
+# Optional data subsets: see kd/dataset/README.md and docs/data.md.
 # Keep packaged scientific fixtures; do not ignore *.npy or *.mat globally.
-/kd/dataset/CYT/
-/kd/dataset/DeepSymbolicOptimization/
-/kd/dataset/Discover_Green_function/
-/kd/dataset/Discovery_of_soild_consititutive/
-/kd/dataset/EqGPT/
-/kd/dataset/FDE/
-/kd/dataset/SymbolicGPT/
-/kd/dataset/TLC/
-/kd/dataset/ViscousGravityCurrent/
-/kd/dataset/WDwake/
-/kd/dataset/WaveBreaking.pkl
-/kd/dataset/discovery-of-physics-from-data/
+/kd/dataset/data/ball_drop/
+/kd/dataset/data/cyt/
+/kd/dataset/data/dso/
+/kd/dataset/data/eqgpt/
+/kd/dataset/data/fde/
+/kd/dataset/data/green/
+/kd/dataset/data/pyqg/
+/kd/dataset/data/solid/
+/kd/dataset/data/symbolicgpt/
+/kd/dataset/data/tlc/
+/kd/dataset/data/vgs/
+/kd/dataset/data/wave_breaking/
+/kd/dataset/data/wdwake/
 
 # Editors and operating systems
 .idea/

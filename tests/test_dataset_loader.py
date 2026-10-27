@@ -96,8 +96,8 @@ def test_symbolic_regression_keeps_large_finite_targets():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/discovery-of-physics-from-data/data/Ball_drops_data.xls",
-    "kd/dataset/discovery-of-physics-from-data/data/balls.txt",
+    "kd/dataset/data/ball_drop/Ball_drops_data.xls",
+    "kd/dataset/data/ball_drop/balls.txt",
 )
 def test_load_ball_drop_dataset_shapes():
     pytest.importorskip("pandas")
@@ -119,8 +119,8 @@ def test_load_ball_drop_dataset_shapes():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/discovery-of-physics-from-data/data/Ball_drops_data.xls",
-    "kd/dataset/discovery-of-physics-from-data/data/balls.txt",
+    "kd/dataset/data/ball_drop/Ball_drops_data.xls",
+    "kd/dataset/data/ball_drop/balls.txt",
 )
 def test_ball_drop_falls_downward():
     pytest.importorskip("pandas")
@@ -136,8 +136,8 @@ def test_ball_drop_falls_downward():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/discovery-of-physics-from-data/data/Ball_drops_data.xls",
-    "kd/dataset/discovery-of-physics-from-data/data/balls.txt",
+    "kd/dataset/data/ball_drop/Ball_drops_data.xls",
+    "kd/dataset/data/ball_drop/balls.txt",
 )
 def test_ode_dataset_to_regression_arrays_shapes():
     pytest.importorskip("pandas")
@@ -157,8 +157,8 @@ def test_ode_dataset_to_regression_arrays_shapes():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/discovery-of-physics-from-data/data/Ball_drops_data.xls",
-    "kd/dataset/discovery-of-physics-from-data/data/balls.txt",
+    "kd/dataset/data/ball_drop/Ball_drops_data.xls",
+    "kd/dataset/data/ball_drop/balls.txt",
 )
 def test_ode_dataset_sample():
     pytest.importorskip("pandas")
@@ -176,7 +176,7 @@ def test_ode_dataset_sample():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/train/*.xlsx"
+    "kd/dataset/data/solid/data_rubber/train/*.xlsx"
 )
 def test_load_rubber_dataset_shapes():
     pytest.importorskip("pandas")
@@ -197,7 +197,7 @@ def test_load_rubber_dataset_shapes():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/train/*.xlsx"
+    "kd/dataset/data/solid/data_rubber/train/*.xlsx"
 )
 def test_rubber_dataset_train_test_split():
     pytest.importorskip("pandas")
@@ -213,8 +213,8 @@ def test_rubber_dataset_train_test_split():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/train/*.xlsx",
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/test/*.xlsx",
+    "kd/dataset/data/solid/data_rubber/train/*.xlsx",
+    "kd/dataset/data/solid/data_rubber/test/*.xlsx",
 )
 def test_rubber_dataset_test_split_loads_separately():
     pytest.importorskip("pandas")
@@ -279,14 +279,14 @@ def test_load_dataset_pde_registry_matches_load_pde_grid():
     np.testing.assert_allclose(via_catalog.usol, via_direct.usol)
 
 
-@pytest.mark.external_data("kd/dataset/TLC/heat/heat_complex.csv")
+@pytest.mark.external_data("kd/dataset/data/tlc/heat/heat_complex.csv")
 def test_load_dataset_tlc_returns_scatter_dataset():
     dataset = load_dataset("tlc_heat_complex")
     assert isinstance(dataset, ScatterPDEDataset)
     assert dataset.n_times > 1
 
 
-@pytest.mark.external_data("kd/dataset/WDwake/TI8_U.npy", "kd/dataset/WDwake/TI8_V.npy")
+@pytest.mark.external_data("kd/dataset/data/wdwake/TI8_U.npy", "kd/dataset/data/wdwake/TI8_V.npy")
 def test_load_dataset_wdwake_returns_grid_dataset():
     dataset = load_dataset("wdwake")
     assert isinstance(dataset, GridPDEDataset)
@@ -294,9 +294,9 @@ def test_load_dataset_wdwake_returns_grid_dataset():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/discovery-of-physics-from-data/data/Ball_drops_data.xls",
-    "kd/dataset/discovery-of-physics-from-data/data/balls.txt",
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/train/*.xlsx",
+    "kd/dataset/data/ball_drop/Ball_drops_data.xls",
+    "kd/dataset/data/ball_drop/balls.txt",
+    "kd/dataset/data/solid/data_rubber/train/*.xlsx",
 )
 def test_load_dataset_ode_and_regression():
     pytest.importorskip("pandas")
@@ -349,7 +349,7 @@ _CYT_EXPECTED_COLUMNS = [
 ]
 
 
-@pytest.mark.external_data("kd/dataset/CYT/FlatPlate_lk0.215andPplus/Output/FlowFeature.dat")
+@pytest.mark.external_data("kd/dataset/data/cyt/FlatPlate_lk0.215andPplus/FlowFeature.dat")
 def test_load_cyt_flowfeature_raw_columns():
     raw = load_cyt_flowfeature_raw("flatplate")
     assert set(raw.keys()) == set(_CYT_EXPECTED_COLUMNS)
@@ -361,7 +361,7 @@ def test_load_cyt_flowfeature_raw_columns():
         assert np.all(np.isfinite(raw[col]))
 
 
-@pytest.mark.external_data("kd/dataset/CYT/FlatPlate_lk0.215andPplus/Output/FlowFeature.dat")
+@pytest.mark.external_data("kd/dataset/data/cyt/FlatPlate_lk0.215andPplus/FlowFeature.dat")
 def test_load_cyt_dataset_default_target():
     dataset = load_cyt_dataset("flatplate")
     assert isinstance(dataset, TabularRegressionDataset)
@@ -392,8 +392,8 @@ def test_load_cyt_dataset_default_target():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/CYT/FlatPlate_lk0.215andPplus/Output/FlowFeature.dat",
-    "kd/dataset/CYT/NACA0012_Re4e5_MLen_BEST/Output/FlowFeature.dat",
+    "kd/dataset/data/cyt/FlatPlate_lk0.215andPplus/FlowFeature.dat",
+    "kd/dataset/data/cyt/NACA0012_Re4e5_MLen_BEST/FlowFeature.dat",
 )
 def test_load_cyt_dataset_alternate_target_and_case():
     dataset = load_cyt_dataset("naca0012", target="Txx")
@@ -405,7 +405,7 @@ def test_load_cyt_dataset_alternate_target_and_case():
     assert dataset.X.shape[0] != flatplate.X.shape[0]
 
 
-@pytest.mark.external_data("kd/dataset/CYT/FlatPlate_lk0.215andPplus/Output/FlowFeature.dat")
+@pytest.mark.external_data("kd/dataset/data/cyt/FlatPlate_lk0.215andPplus/FlowFeature.dat")
 def test_load_cyt_dataset_custom_feature_columns():
     dataset = load_cyt_dataset("flatplate", target="Mut", feature_columns=["X", "Y"])
     data = dataset.get_data()
@@ -429,7 +429,7 @@ def test_load_cyt_dataset_unknown_case_raises():
         load_cyt_dataset("not_a_real_case")
 
 
-@pytest.mark.external_data("kd/dataset/CYT/FlatPlate_lk0.215andPplus/Output/FlowFeature.dat")
+@pytest.mark.external_data("kd/dataset/data/cyt/FlatPlate_lk0.215andPplus/FlowFeature.dat")
 def test_load_dataset_cyt_cases_registered():
     assert "cyt_flatplate" in list_datasets()
     assert "cyt_naca0012" in list_datasets()
@@ -444,7 +444,7 @@ def test_load_dataset_cyt_cases_registered():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.external_data("kd/dataset/Discovery_of_soild_consititutive/data/data_DIF/*.xlsx")
+@pytest.mark.external_data("kd/dataset/data/solid/data_DIF/*.xlsx")
 def test_load_solid_dif_dataset_shapes():
     pytest.importorskip("pandas")
     pytest.importorskip("openpyxl")
@@ -466,7 +466,7 @@ def test_load_solid_dif_dataset_shapes():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_strain_stress/*.xlsx"
+    "kd/dataset/data/solid/data_strain_stress/*.xlsx"
 )
 def test_load_solid_strain_stress_dataset_shapes():
     pytest.importorskip("pandas")
@@ -489,7 +489,7 @@ def test_load_solid_strain_stress_dataset_shapes():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/Discovery_of_soild_consititutive/data/saved_data_hardening_strain_rate/*.pkl"
+    "kd/dataset/data/solid/saved_data_hardening_strain_rate/*.pkl"
 )
 def test_load_solid_hardening_dataset_shapes():
     pytest.importorskip("pandas")
@@ -503,7 +503,7 @@ def test_load_solid_hardening_dataset_shapes():
     assert np.all(data["X"][:, 1] > 0)  # strain_rate
 
 
-@pytest.mark.external_data("kd/dataset/Discovery_of_soild_consititutive/data/data_DIF/*.xlsx")
+@pytest.mark.external_data("kd/dataset/data/solid/data_DIF/*.xlsx")
 def test_load_dataset_solid_registered():
     for name in ("solid_dif", "solid_strain_stress", "solid_hardening"):
         assert name in list_datasets()
@@ -528,10 +528,10 @@ def test_load_dataset_solid_registered():
     ],
 )
 @pytest.mark.external_data(
-    "kd/dataset/ViscousGravityCurrent/data/vgs_I_0-100.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_I_100-200.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_II_0-1000.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_II_1000-2000.dat",
+    "kd/dataset/data/vgs/vgs_I_0-100.dat",
+    "kd/dataset/data/vgs/vgs_I_100-200.dat",
+    "kd/dataset/data/vgs/vgs_II_0-1000.dat",
+    "kd/dataset/data/vgs/vgs_II_1000-2000.dat",
 )
 def test_load_vgs_dataset_shapes(case, window):
     dataset = load_vgs_dataset(case=case, window=window)
@@ -547,10 +547,10 @@ def test_load_vgs_dataset_shapes(case, window):
 
 
 @pytest.mark.external_data(
-    "kd/dataset/ViscousGravityCurrent/data/vgs_I_0-100.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_I_100-200.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_II_0-1000.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_II_1000-2000.dat",
+    "kd/dataset/data/vgs/vgs_I_0-100.dat",
+    "kd/dataset/data/vgs/vgs_I_100-200.dat",
+    "kd/dataset/data/vgs/vgs_II_0-1000.dat",
+    "kd/dataset/data/vgs/vgs_II_1000-2000.dat",
 )
 def test_load_vgs_dataset_default_window():
     default_I = load_vgs_dataset(case="I")
@@ -562,7 +562,7 @@ def test_load_vgs_dataset_default_window():
     np.testing.assert_array_equal(default_II.usol, explicit_II.usol)
 
 
-@pytest.mark.external_data("kd/dataset/ViscousGravityCurrent/data/vgs_I_0-100.dat")
+@pytest.mark.external_data("kd/dataset/data/vgs/vgs_I_0-100.dat")
 def test_load_vgs_dataset_case_aliases():
     via_alias = load_vgs_dataset(case="1")
     via_name = load_vgs_dataset(case="I")
@@ -580,8 +580,8 @@ def test_load_vgs_dataset_unknown_window_raises():
 
 
 @pytest.mark.external_data(
-    "kd/dataset/ViscousGravityCurrent/data/vgs_I_0-100.dat",
-    "kd/dataset/ViscousGravityCurrent/data/vgs_I_100-200.dat",
+    "kd/dataset/data/vgs/vgs_I_0-100.dat",
+    "kd/dataset/data/vgs/vgs_I_100-200.dat",
 )
 def test_load_vgs_dataset_windows_are_distinct():
     # Different windows of the same case should not hold identical data.
@@ -590,7 +590,7 @@ def test_load_vgs_dataset_windows_are_distinct():
     assert not np.array_equal(a.usol, b.usol)
 
 
-@pytest.mark.external_data("kd/dataset/ViscousGravityCurrent/data/vgs_I_0-100.dat")
+@pytest.mark.external_data("kd/dataset/data/vgs/vgs_I_0-100.dat")
 def test_load_dataset_vgs_registered():
     vgs_names = [n for n in list_datasets() if n.startswith("vgs_")]
     assert set(vgs_names) == {

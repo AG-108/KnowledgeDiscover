@@ -1,6 +1,6 @@
 # 统一 benchmark
 
-当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](deferred_source_issues.md)。数据 domain-v4；新增轨指标 2.3。
+当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](data.md#source-issues)。数据 domain-v4；新增轨指标 2.3。
 
 `run_benchmark.py` 统一组织 symbolic regression（`sr`）、ODE discovery（`ode`）和 PDE
 discovery（`pde`）任务。数据清单来自 `kd.dataset.DATASET_REGISTRY`、
@@ -56,6 +56,16 @@ configs/benchmark/
 ```
 
 命令行选择和 `--device` 高于总配置；总配置的 `overrides` 高于 baseline profile。
+自 2026-10-21 起，新 case 在完成上述覆盖后，仅保留共享的 `test_size`、
+`max_train_samples` 和对应方法的运行预算：DSCV 保留 `dscv_epochs`，SPR 保留
+`dscv_epochs`、`colloc_num`、`sample_ratio`、`spr_pretrain_epochs`、
+`spr_pinn_epochs`、`spr_iterations`，DLGA 保留 `dlga_samples`、
+`dlga_population`、`dlga_generations`。其他方法保留两个共享字段。
+总配置输入、默认值和覆盖顺序不变；例如调整 SPR 预算不再改变 gplearn 的
+case 名称或方法配置 hash。两个共享字段继续保留在所有任务中，兼容参考对照入口。
+历史 case 按原内容读取，不自动重写其参数或 hash。源码和新 case 的身份已变化，
+新运行须使用新输出目录；完整运行身份仍绑定源码、配置文件和整个矩阵，不能据此
+跨冻结快照续跑。验证范围见[精简验收](validation.md#配置与表达式接口精简2026-10-21)。
 解析后的 `device` 和参数写入 manifest、`case.json`；计时策略另存 `execution.json` 及结果行。
 执行协议为 `target-v2`，进入 case 身份哈希。新增计时选项也接受同名连字符 CLI 参数。
 T 计入适配器的 `fit` / `train` / 搜索调用；启动、数据准备与模型构造记为 setup，
@@ -128,7 +138,7 @@ CPU 与 RSS 纳入本槽。普通完成保留服务，RSS 超限终止服务和 
 
 ## 领域数据集
 
-物理任务与数值 dispatch 分列；工程交付见 [验收](validation.md)，来源条件见 [问题清单](deferred_source_issues.md)，
+物理任务与数值 dispatch 分列；工程交付见 [验收](validation.md)，来源条件见 [问题清单](data.md#source-issues)，
 当前与待接入实例通过 scripts/export_dataset_inventory.py 导出。下表明确区分可运行能力与来源阻塞。
 
 | 数据来源 / 名称 | 物理任务 | 当前接口 | 接入状态与目标 |
@@ -167,7 +177,7 @@ python scripts/export_dataset_inventory.py --expand-instances --output-dir resul
 ```
 
 生成 `dataset_inventory.json` / `.csv`，包括来源可用性、物理任务、阻塞项、实例/target 数；
-加 `--sha256` 可记录源资产哈希。正式矩阵还需完成 [计划中的接入与冻结项](benchmark_plan.md#4-容量与预算冻结)。
+加 `--sha256` 可记录源资产哈希。正式矩阵还需完成 [计划中的接入与冻结项](benchmark_plan.md#冻结前尚需交付)。
 
 ## GPU 支持
 

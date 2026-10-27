@@ -173,7 +173,10 @@ def STRidge(X0, y, lam, maxit, tol, normalize=0, print_results=False):
     if normalize != 0:
         Mreg = np.zeros((d, 1))
         for i in range(0, d):
-            Mreg[i] = 1.0 / (np.linalg.norm(X0[:, i], normalize))
+            norm = np.linalg.norm(X0[:, i], normalize)
+            if not np.isfinite(norm):
+                raise np.linalg.LinAlgError("Nonfinite SGA library column norm")
+            Mreg[i] = 1.0 / norm if norm > 0 else 0.0
             X[:, i] = Mreg[i] * X0[:, i]
     else:
         X = X0
@@ -209,7 +212,7 @@ def STRidge(X0, y, lam, maxit, tol, normalize=0, print_results=False):
         else:
             w[biginds] = np.linalg.lstsq(X[:, biginds], y)[0]
     # Now that we have the sparsity pattern, use standard least squares to get w
-    if len(biginds) > 0: 
+    if len(biginds) > 0:
         w[biginds] = np.linalg.lstsq(X[:, biginds], y)[0]
     if normalize != 0:
         return np.multiply(Mreg, w)

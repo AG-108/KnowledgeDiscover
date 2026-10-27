@@ -69,6 +69,8 @@ class KD_EqGPT(BaseEstimator):
         seed: int = 0,
         device: Optional[str] = None,
         verbose: bool = False,
+        equation_form: str = "native",
+        spatial_terms: Optional[Sequence[str]] = None,
     ):
         """
         Parameters
@@ -97,6 +99,11 @@ class KD_EqGPT(BaseEstimator):
             Fraction of the dataset's x/t range trimmed from each edge
             when building the meta-data grid, to avoid boundary artifacts
             in the surrogate's derivative estimates.
+        equation_form, spatial_terms :
+            "native" preserves unrestricted structure discovery. "evolution_1d"
+            supplies a u_t prefix and restricts the RHS to explicit declared
+            tokens; exports the surrogate regression coefficients. This adapter
+            does not implement the upstream PINN coefficient-refinement stage.
         seed : Random seed (numpy + torch + python `random`).
         device : "cuda"/"cpu"/None (auto-detect).
         """
@@ -119,6 +126,15 @@ class KD_EqGPT(BaseEstimator):
         self.seed = seed
         self.device = device
         self.verbose = verbose
+        from .eqgpt.export import EVOLUTION_TERMS
+        if equation_form not in {"native", "evolution_1d"}:
+            raise ValueError("equation_form must be native or evolution_1d")
+        if spatial_terms is not None and equation_form != "evolution_1d":
+            raise ValueError("spatial_terms requires equation_form=evolution_1d")
+        self.equation_form = equation_form
+        self.spatial_terms = list(EVOLUTION_TERMS if spatial_terms is None else spatial_terms)
+        if not self.spatial_terms or set(self.spatial_terms) - EVOLUTION_TERMS.keys():
+            raise ValueError("Unsupported or empty explicit EqGPT spatial_terms")
 
     def _resolve_device(self) -> torch.device:
         if self.device is not None:
@@ -224,6 +240,11 @@ class KD_EqGPT(BaseEstimator):
         )
 
         mask_invalid = get_mask_invalid(variables, device)
+        if self.equation_form == "evolution_1d":
+            if tuple(variables) != ("x", "t"):
+                raise ValueError("Explicit EqGPT adapter requires variables=(x,t)")
+            from .eqgpt.export import evolution_mask
+            mask_invalid = evolution_mask(mask_invalid, self.spatial_terms)
         words2value: Dict[str, np.ndarray] = {}
 
         best_sentences: list = []
@@ -235,6 +256,8 @@ class KD_EqGPT(BaseEstimator):
             all_sentences = []
             for i in range(self.samples):
                 sentence = [word2id["S"]]
+                if self.equation_form == "evolution_1d":
+                    sentence.extend([word2id["ut"], word2id["+"]])
                 while len(sentence) < 49:  # MAX_POS - 1
                     next_token, _ = model_q.step(sentence, mask_invalid)
                     sentence.append(int(next_token))
@@ -301,6 +324,19 @@ class KD_EqGPT(BaseEstimator):
 
         self.best_pde_ = history[-1]["best_equation"] if history else ""
         self.best_award_ = history[-1]["best_award"] if history else 0.0
+        self.best_expression_ = None
+        self.coefficient_export_ = None
+        self.equation_export_status_ = "native_structure_only"
+        if self.equation_form == "evolution_1d":
+            from .eqgpt.export import fit_evolution_rhs
+            try:
+                if not best_sentences:
+                    raise ValueError("No EqGPT structure sampled")
+                self.coefficient_export_ = fit_evolution_rhs(best_sentences[0], words2value)
+                self.best_expression_ = self.coefficient_export_["expression"]
+                self.equation_export_status_ = "surrogate_lstsq_evolution_1d_v1"
+            except (ValueError, KeyError, np.linalg.LinAlgError) as exc:
+                self.equation_export_status_ = "export_failed: " + str(exc)
         self.history_ = history
         self.model_ = model_q
         self.surrogate_ = net

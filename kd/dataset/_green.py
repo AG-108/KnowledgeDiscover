@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-PREFIX = "Discover_Green_function/dso/task/pde/"
+PREFIX = "data/green/"
 FAMILIES = (
     "advection",
     "helmholtz",
@@ -18,7 +18,7 @@ FAMILIES = (
 GREEN_SPECS = {}
 for family in FAMILIES:
     GREEN_SPECS["green_" + family] = {
-        "path": PREFIX + ("data2/" if family == "jump_green" else "data/") + family + ".mat",
+        "path": PREFIX + ("data2/" if family == "jump_green" else "") + family + ".mat",
         "family": "green_" + family,
         "variant": "base",
     }
@@ -32,7 +32,7 @@ for family in FAMILIES:
             }
 for k in (6, 9):
     GREEN_SPECS[f"green_periodic_helmholtz_k{k}"] = {
-        "path": f"{PREFIX}data/periodic_helmholtz_k={k}.mat",
+        "path": f"{PREFIX}periodic_helmholtz_k={k}.mat",
         "family": "green_periodic_helmholtz",
         "variant": f"parameter_k{k}",
         "k": k,

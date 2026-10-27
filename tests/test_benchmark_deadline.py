@@ -454,12 +454,17 @@ def test_dso_final_gradient_crossing_deadline_retains_result(monkeypatch):
     })
     model.setup()
     native = model.policy.train_step
+    clock = [0.0]
     def train_step(*args, **kwargs):
         value = native(*args, **kwargs)
-        current_deadline().expires = time.perf_counter() - 1
+        clock[0] = current_deadline().expires + 1
         return value
     monkeypatch.setattr(model.policy, "train_step", train_step)
-    with deadline_scope(5):
+    with deadline_scope(5) as deadline:
+        # Exercise expiry after the gradient, independent of cold-start sampling.
+        # Real wall-time deadlines are covered by the separate supervision tests.
+        clock[0] = time.perf_counter()
+        monkeypatch.setattr(deadline, "remaining", lambda: max(0., deadline.expires-clock[0]))
         result = model.train()
     assert result["program"] is not None and result["iterations"] == 1
     assert result["stop_reason"] == "time_limit"

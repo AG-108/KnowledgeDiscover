@@ -9,7 +9,8 @@ average-case performance.
 Petersen et al., "Deep symbolic regression: Recovering mathematical expressions
 from data via risk-seeking policy gradients", ICLR 2021.
 Original repo (BSD-3-Clause): https://github.com/dso-org/deep-symbolic-optimization
-optionally stored locally at `kd/dataset/DeepSymbolicOptimization/`.
+Its optional data subset is stored at `kd/dataset/data/dso/`;
+that directory no longer contains the upstream implementation or checkpoints.
 
 Port notes
 ----------

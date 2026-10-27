@@ -656,7 +656,7 @@ def write_html(findings, sections):
 <style>{CSS}</style><style id="dyn"></style></head><body><main>
 <h1>综合实验可视化报告 · 2026-10-17</h1>
 <p class="meta">旧快照 2026-10-16（domain-v4，4 种 SR 方法 + DLGA，SR/ODE/PDE）与新 PDE 扩展 2026-10-17（domain-v5，5 方法 × 10 数据集 × 5 seed）分批展示，不合并统计。
-<a href="../index.html">可搜索明细表</a> · <a href="../../../../docs/benchmark_results_combined_20261017.md">完整表格报告</a></p>
+<a href="../index.html">可搜索明细表</a> · <a href="../report.md">完整表格报告</a></p>
 <ol class="find">{"".join(f"<li>{x}</li>" for x in findings)}</ol>
 {bar}
 {"".join(sections)}

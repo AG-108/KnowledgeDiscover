@@ -1,6 +1,6 @@
 # Method and dataset cards
 
-当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](deferred_source_issues.md)。数据 domain-v4；新增轨指标 2.3。
+当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](data.md#source-issues)。数据 domain-v4；新增轨指标 2.3。
 
 These cards describe the inspected local implementations, not reproduction
 guarantees. Report the implementation variant and protocol version in tables, not
@@ -23,7 +23,7 @@ only the paper's method name. Budget and fairness rules are in
 | `symbolicgpt` | SR, ODE | Small model, synthetic pretraining per fit (default) or reused within one case instance | Neither variant is the original shared checkpoint; report the two protocols separately and include training cost |
 | `e2e` | SR, ODE | Official pretrained Transformer (see below) | Corpus overlap and full-paper fidelity unknown |
 | `gplearn`, `pysr`, `pyoperon` | SR, ODE | Library defaults through their Python APIs | PySR needs Julia |
-| `sisso` | SR, ODE | SISSO++ v1.2.6 Python bindings; dimensionless single-task CPU regression | Separate native installation; fixed descriptor depth and hard timeout only; [details](sisso.md) |
+| `sisso` | SR, ODE | SISSO++ v1.2.6 Python bindings; dimensionless single-task CPU regression | Separate native installation; fixed descriptor depth and hard timeout only; [details](methods.md#sisso) |
 | `physo` | SR, ODE | Dimensionless default | Physical-unit priors unused without unit cards |
 | `llmsr` | SR, ODE | LLM-SRBench LLM-SR searcher (see below) | Backbone must be served separately |
 | pdefind_nd | PDE | 多维内部差分 + 同库 STLS；u_tt 与配置坐标基 | 观测残差子轨，缺来源几何时阻塞 |
@@ -337,3 +337,81 @@ hard safety limit. Server-side cancellation after HTTP disconnect and service re
 were validated in the 2026-10-09 deployment record; see [validation](validation.md#持久化恢复与-llm-sr-入队2026-10-09).
 The frozen main run uses T=300 with soft deadlines; the strict control was not launched.
 Deployment checks do not establish full benchmark quality.
+
+
+<a id="sisso"></a>
+
+## SISSO 原生接入
+
+Runner key `sisso` supports SR and individual ODE right-hand sides through
+`kd.model.SISSOModel`. It uses the official SISSO++ v1.2.6 Python bindings in
+the same Python 3.10 environment as the other baselines. The bindings require a
+separate CMake installation; they are optional for core imports and CI.
+See the [official installation guide](https://sissopp_developers.gitlab.io/sissopp/quick_start/Installation.html)
+and [scikit-learn interface](https://sissopp_developers.gitlab.io/sissopp/tutorial/2b_sklearn.html).
+
+The current server installation uses the CPU backend. All inputs and responses
+are dimensionless, nonlinear parameter operators are disabled, and selection
+uses training data only. The adapter retains the highest requested descriptor
+dimension and exports its actual coefficients, rather than the `a0/c0`
+placeholders in the upstream model string. This is a regression method; it
+does not provide a PDE-specific feature library or physical-unit priors.
+
+Native descriptors are evaluated through `ModelNode.eval_many`; fitted linear
+coefficients and the intercept are applied explicitly. This also handles the
+v1.2.6 zero-intercept case, where coefficients omit the intercept but the
+upstream model evaluator adds the last coefficient as an offset.
+
+`configs/benchmark/baselines/sisso.json` defines bounded smoke settings
+(`n_dim=1`, `max_rung=1`, `n_sis_select=1`) and an engineering full profile
+(`n_dim=2`, `max_rung=2`, `n_sis_select=10`, `n_residual=1`). These budgets are
+not a paper reproduction. The fixed operator set is shared across datasets;
+there is no reference-informed grammar or held-out model selection.
+
+The baseline is included in wildcard matrices, the Core ODE configuration and
+the main candidate configuration. Each target stores native files under its
+own `sisso/` work directory. SISSO uses the CPU slot and inherits its thread
+environment. The existing supervisor enforces fit, setup and scoring hard
+limits. SISSO has no native soft deadline or recovery of partial candidates;
+an interrupted search is recorded as `timeout/hard_timeout`.
+
+Run the native integration checks and the complete code regression in the
+configured environment:
+
+```bash
+python -m pytest -q tests/test_kd_sisso.py tests/test_sisso_integration.py --require-sisso
+python -m pytest -q --require-sisso --require-external-data
+python run_benchmark.py --models sisso --datasets Koza-2 ode_core_damped_oscillator --timeout 30 --output-dir results/sisso_smoke
+```
+
+Ordinary pytest discovery includes the native checks. Without installed
+bindings they skip with an explicit reason; `--require-sisso` makes absence a
+failure. The lightweight CI runs adapter contracts without native libraries.
+Integration checks cover linear and square fits, held-out predictions, both
+intercept modes, the two-descriptor full configuration, real SR/ODE workers,
+and the supervisor's hard timeout. Runtime identity includes hashes of the
+native extension and Python wrappers, even for CMake installs without package
+metadata.
+
+Validation on 2026-10-05: all six native checks passed within the Linux full
+regression (607 passed, two Windows-only skips). The two platform-specific
+checks passed on Windows. Independent CLI smoke completed all three SR/ODE
+targets, and the adapter's 24-point linear fit had RMSE `1.7554167342883506e-16`.
+See [validation records](validation.md) for evidence and scope.
+
+<a id="discover-regression"></a>
+
+## DISCOVER 固定参数回归适配
+
+2026-10-25实现 `discover-fixed-regression-v1`。`FrozenRegressionPredictor`
+复制训练选中项和float64系数，以原生token计算新X，并恢复训练目标尺度。
+预测不调用可能重新拟合的Program.execute或可能改变项的evaluate_terms；
+导出使用17位精度，保留原四位显示式作来源记录。测试标签仅参与共同评分。
+近零截距被原生删除时按实际系数数量处理；NaN/Inf保留到完整测试域覆盖检查。
+protected算子数值语义保留，未经验证的严格符号表达式不导出。
+目前只资格验证Dummy/STRidge常数优化器，拒绝ScipyMinimize与cached extra terms。
+
+`Program.set_stridge`仅在symbolic_regression中关闭PDE状态变量要求，
+允许纯x1/x2项；PDE约束默认保留。这改变SR/ODE候选准入，是显式适配，
+不能标作未修改原实现。128项服务器回归已通过；新短程SR/ODE探针结果尚待读取。
+源码、测试和科学限制见[开发准备](benchmark_preparation.md#parallel)。

@@ -26,6 +26,7 @@ class KD_SGA(BaseEstimator):
         max_epoch=100000,
         use_metadata=False,
         delete_edges=False,
+        division_mode="protected",
     ):
         """Initialize parameters that map directly to SolverConfig."""
         # Assign parameters explicitly so the wrapper remains easy to inspect.
@@ -42,6 +43,7 @@ class KD_SGA(BaseEstimator):
         self.max_epoch = max_epoch
         self.use_metadata = use_metadata
         self.delete_edges = delete_edges
+        self.division_mode = division_mode
 
     def fit(self, problem_name: str):
         """Discover a PDE for one of the solver built-in problem names."""
@@ -63,6 +65,7 @@ class KD_SGA(BaseEstimator):
             max_epoch=self.max_epoch,
             use_metadata=self.use_metadata,
             delete_edges=self.delete_edges,
+            division_mode=self.division_mode,
         )
 
         # Construct the context and preprocess the selected field.
@@ -127,6 +130,7 @@ class KD_SGA(BaseEstimator):
             max_epoch=self.max_epoch,
             use_metadata=self.use_metadata,
             delete_edges=self.delete_edges,
+            division_mode=self.division_mode,
             **solver_kwargs,
         )
 

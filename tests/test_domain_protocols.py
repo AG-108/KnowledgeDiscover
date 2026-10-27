@@ -73,7 +73,7 @@ def test_cyt_blocks_use_only_coordinates_and_hold_out_whole_regions(monkeypatch)
 
 
 def test_constitutive_materials_are_separate_and_dif_cannot_leak(monkeypatch, tmp_path):
-    directory = tmp_path / "Discovery_of_soild_consititutive/data/saved_data_hardening_strain_rate"
+    directory = tmp_path / "data/solid/saved_data_hardening_strain_rate"
     directory.mkdir(parents=True)
     for name in ("material_a", "material_b"):
         (directory / f"{name}.pkl").touch()
@@ -136,9 +136,9 @@ def test_wake_source_validation_is_required_even_on_equal_spacing():
         benchmark.prepare_pde(dataset, "pdenet")
 
 
-@pytest.mark.external_data("kd/dataset/TLC/burgers/burgers1d.csv",
-                           "kd/dataset/TLC/heat/heat_longtime.csv",
-                           "kd/dataset/TLC/heat/heat_multiscale_lesspoints.csv")
+@pytest.mark.external_data("kd/dataset/data/tlc/burgers/burgers1d.csv",
+                           "kd/dataset/data/tlc/heat/heat_longtime.csv",
+                           "kd/dataset/data/tlc/heat/heat_multiscale_lesspoints.csv")
 def test_three_real_tlc_grids_are_restored_without_interpolation():
     for name, shape in [("tlc_burgers1d", (1, 101, 11)), ("tlc_heat_longtime", (1, 16, 12, 501)),
                         ("tlc_heat_multiscale_lesspoints", (1, 300, 10, 26))]:
@@ -155,8 +155,8 @@ def test_three_real_tlc_grids_are_restored_without_interpolation():
 
 
 @pytest.mark.external_data("kd/dataset/data/Heat_equation.mat", "kd/dataset/data/burgers.mat",
-                           "kd/dataset/EqGPT/data/Allen_Cahn/Allen_Cahn.mat",
-                           "kd/dataset/EqGPT/data/Convection_diffusion_equation/data.mat")
+                           "kd/dataset/data/eqgpt/Allen_Cahn/Allen_Cahn.mat",
+                           "kd/dataset/data/eqgpt/Convection_diffusion_equation/data.mat")
 def test_new_fields_have_embedded_axes_and_declared_reference_agreement():
     for name in _domain.FIELD_SPECS:
         dataset = load_dataset(name)
@@ -177,9 +177,9 @@ def test_new_fields_have_embedded_axes_and_declared_reference_agreement():
         assert residual < .15, (name, residual)
 
 
-@pytest.mark.external_data("kd/dataset/Discovery_of_soild_consititutive/data/data_DIF/*.xlsx",
-                           "kd/dataset/Discovery_of_soild_consititutive/data/data_strain_stress/*.xlsx",
-                           "kd/dataset/Discovery_of_soild_consititutive/data/saved_data_hardening_strain_rate/*.pkl")
+@pytest.mark.external_data("kd/dataset/data/solid/data_DIF/*.xlsx",
+                           "kd/dataset/data/solid/data_strain_stress/*.xlsx",
+                           "kd/dataset/data/solid/saved_data_hardening_strain_rate/*.pkl")
 def test_real_constitutive_instances_keep_all_rows_and_rate_holdouts():
     for name, count, n_rows in [("solid_dif", 63, 408), ("solid_strain_stress", 12, 1314),
                                 ("solid_hardening", 10, 1096)]:
@@ -276,7 +276,7 @@ def test_exact_repeated_rates_and_raw_linear_coefficients():
 
 
 def test_similar_source_names_remain_separate_and_rate_tokens_normalize(tmp_path, monkeypatch):
-    directory = tmp_path / "Discovery_of_soild_consititutive/data/data_strain_stress"
+    directory = tmp_path / "data/solid/data_strain_stress"
     directory.mkdir(parents=True)
     for stem in ("Steel_2010_1e-4", "Steel_2010_1-e4", "steel_2010_0.1", "Steel_2011_0.1"):
         (directory / (stem+".xlsx")).touch()
@@ -352,11 +352,11 @@ def test_wave_projection_never_interpolates_across_time():
     np.testing.assert_array_equal(original[:4], changed[:4])
 
 
-@pytest.mark.external_data("kd/dataset/TLC/burgers/burgers1d.csv")
+@pytest.mark.external_data("kd/dataset/data/tlc/burgers/burgers1d.csv")
 def test_real_tlc_csv_row_permutation_has_identical_field(tmp_path):
     import pandas as pd
     original = load_dataset("tlc_burgers1d")
-    path = _domain.ROOT / "TLC/burgers/burgers1d.csv"
+    path = _domain.ROOT / "data/tlc/burgers/burgers1d.csv"
     table = pd.read_csv(path)
     shuffled = tmp_path / "permuted.csv"
     table.sample(frac=1, random_state=13).to_csv(shuffled, index=False, float_format="%.17g")
@@ -412,8 +412,8 @@ def test_nonfinite_solid_observations_are_not_silently_dropped(monkeypatch, tmp_
         _base.load_solid_dif_dataset()
 
 
-@pytest.mark.external_data("kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/train/*.xlsx",
-                           "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/test/*.xlsx")
+@pytest.mark.external_data("kd/dataset/data/solid/data_rubber/train/*.xlsx",
+                           "kd/dataset/data/solid/data_rubber/test/*.xlsx")
 def test_rubber_official_split_holds_out_parameter_combinations():
     train, test = load_dataset("rubber_train"), load_dataset("rubber_test")
     train_conditions = set(map(tuple, train.X[:, 1:]))

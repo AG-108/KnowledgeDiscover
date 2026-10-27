@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-PREFIX = "Discover_Green_function/dso/task/pde/data/"
+PREFIX = "data/pyqg/"
 PYQG_PATHS = [PREFIX + f"eddy_forcing1_run={i}_scipy.nc" for i in (0, 1)]
 RESOLVED = ("q", "streamfunction", "u", "v")
 TARGET = "q_subgrid_forcing"

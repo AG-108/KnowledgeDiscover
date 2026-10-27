@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-PREFIX = "DeepSymbolicOptimization/dso/dso/task/regression/data/"
+PREFIX = "data/dso/"
 FILE_SR_NAMES = [f"Custom-{i}" for i in range(1, 24)] + ["Test-1", "PiecewiseFunction-1"]
 FILE_GRAMMAR = ("add", "sub", "mul", "div", "sin", "cos", "exp", "log", "abs", "const")
 
@@ -54,7 +54,7 @@ def load_file_sr(name, *, root=None):
         test,
         {
             "source_paths": paths,
-            "layout_evidence": PREFIX + "../regression.py: header=None, final column target",
+            "layout_evidence": "kd/model/dso/task/regression/regression.py: header=None, final column target",
             "split_protocol": split,
             "train_test_identical_rows": int(overlap),
             "overlap_policy": "retain official pair; disclose overlap, no independent-generalization claim if overlapping",

@@ -23,7 +23,7 @@ def instance_manifest(name, card):
     if name.startswith("solid_"):
         return [{**s, "n_targets": 1} for s in constitutive_instance_specs(name)]
     if name == "wave_breaking":
-        with (ROOT / "kd/dataset/WaveBreaking.pkl").open("rb") as stream:
+        with (ROOT / "kd/dataset/data/wave_breaking/WaveBreaking.pkl").open("rb") as stream:
             waves = pickle.load(stream)
         return [{"instance": key, "n_targets": 1} for key in sorted(waves)]
     if name == "pdeformer_sinus":

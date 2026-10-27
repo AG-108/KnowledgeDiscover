@@ -7,6 +7,8 @@ import time
 import numpy as np
 from scipy.integrate import solve_ivp
 
+from kd.evaluation.expression import _normalize_pretty_expression, expression_sympy
+
 PROTOCOL = "ode-rollout-v1"
 DEFAULTS = {
     "protocol": PROTOCOL, "enabled": True, "method": "auto",
@@ -17,8 +19,6 @@ DEFAULTS = {
 
 def numeric_expression(text, names):
     """Restrict symbolic input before using the shared expression-format parser."""
-    from run_benchmark import _normalize_pretty_expression, expression_sympy
-
     text = str(text).split("=", 1)[-1].strip()
     text = _normalize_pretty_expression(text)
     if not text or len(text) > 20000:

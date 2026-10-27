@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "results/analysis/cloud_results_20261016"
 OUTPUT = SOURCE / "tables"
-MARKDOWN = ROOT / "docs/benchmark_results_tables_20261016.md"
+MARKDOWN = OUTPUT / "report.md"
 METHODS = ("sisso", "physo", "symbolicgpt", "llmsr")
 LABELS = dict(zip(METHODS, ("SISSO", "PhySO", "SymbolicGPT", "LLM-SR"))) | {"dlga": "DLGA"}
 METRICS = {

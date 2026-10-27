@@ -3,8 +3,9 @@ regression equation skeletons conditioned on a point cloud (via a PointNet
 encoder), then fits numeric constants against the target data.
 
 Adapted from the original SymbolicGPT repo (Valipour et al., "SymbolicGPT:
-A Generative Transformer Model for Symbolic Regression", 2021), vendored
-optionally stored locally at `kd/dataset/SymbolicGPT/`. See each module's docstring here
+A Generative Transformer Model for Symbolic Regression", 2021). Optional upstream
+data generation settings remain at `kd/dataset/data/symbolicgpt/`; its upstream code
+has been removed from that data directory. See each module's docstring here
 for exactly what changed during adaptation (`models.py`, `trainer.py`,
 `generator.py`, `utils.py`).
 

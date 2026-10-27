@@ -63,6 +63,8 @@ class SolverConfig:
     max_epoch: int = 100000
 
     simple_mode: bool = True
+    # Strict arithmetic is an explicit benchmark adaptation; retain native default.
+    division_mode: str = "protected"
 
     # set to False use difference or True use autograd for derivatives
     use_autograd: bool = False
@@ -73,6 +75,8 @@ class SolverConfig:
 
     def __post_init__(self):
         """Post-initialization to set up derived attributes."""
+        if self.division_mode not in {"protected", "strict"}:
+            raise ValueError("division_mode must be protected or strict")
         supplied = [self.u_data is not None, self.x_data is not None, self.t_data is not None]
         if any(supplied) and not all(supplied):
             raise ValueError("u_data, x_data and t_data must be supplied together")
@@ -151,10 +155,17 @@ class SolverConfig:
             
     @staticmethod
     def divide(up, down, eta=1e-10):
-        """Safe division function."""
+        """Native protected division without mutating shared field/coordinate leaves."""
+        down = np.array(down, dtype=float, copy=True)
         while np.any(down == 0):
             down += eta
         return up / down
+
+    @staticmethod
+    def strict_divide(up, down):
+        """Keep singular candidates invalid under the benchmark's ordinary division."""
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            return np.divide(up, down)
         
     def get_device(self):
         """Get the appropriate device for computation."""

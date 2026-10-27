@@ -5,6 +5,7 @@ import gc
 import importlib
 import io
 import json
+from pathlib import Path
 import time
 
 from kd.benchmark_capabilities import failure_status, validate_pde
@@ -14,6 +15,14 @@ from kd.dataset._equations import targets
 def _runtime(runner, model, params):
     start = time.perf_counter()
     try:
+        from kd.benchmark_identity import METHOD_ASSETS, file_digest
+
+        assets = {}
+        for relative in METHOD_ASSETS.get(model, ()):
+            path = Path(runner.__file__).resolve().parent / relative
+            if not path.is_file():
+                raise FileNotFoundError(f"Required {model} method asset missing: {relative}")
+            assets[relative] = file_digest(path)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             if model in {"e2e", "sisso"}:
                 runner._new_model(model, params).check_available()
@@ -22,7 +31,8 @@ def _runtime(runner, model, params):
             else:
                 module, attribute = runner.MODEL_CLASSES[model]
                 getattr(importlib.import_module(module), attribute)
-        return {"status": "ok", "seconds": time.perf_counter() - start}
+        return {"status": "ok", "seconds": time.perf_counter() - start,
+                "method_asset_sha256": assets}
     except Exception as exc:
         return {"status": "error", "seconds": time.perf_counter() - start,
                 "error": f"{type(exc).__name__}: {exc}"}

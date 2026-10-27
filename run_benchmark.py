@@ -66,6 +66,12 @@ from kd.benchmark_protocol import (
 )
 from kd.benchmark_resources import policy_hash
 from kd.benchmark_store import freeze_run, verify_freeze
+from kd.evaluation.expression import (
+    SR_COEFFICIENT_METRIC_VERSION,
+    SR_STRUCTURE_METRIC_VERSION,
+    expression_metrics as expression_metrics,
+    expression_sympy as expression_sympy,
+)
 
 ROOT = Path(__file__).resolve().parent
 RESULTS_DIR = ROOT / "results" / "benchmark"
@@ -142,19 +148,14 @@ MODEL_CLASSES = {
     "pyoperon": ("pyoperon.sklearn", "SymbolicRegressor"),
 }
 CUDA_DEVICE = re.compile(r"^cuda(?::(0|[1-9][0-9]*))?$")
-RUN_KEYS = {
-    "test_size",
-    "max_train_samples",
-    "dscv_epochs",
-    "colloc_num",
-    "sample_ratio",
-    "spr_pretrain_epochs",
-    "spr_pinn_epochs",
-    "spr_iterations",
-    "dlga_samples",
-    "dlga_population",
-    "dlga_generations",
+COMMON_RUN_KEYS = {"test_size", "max_train_samples"}
+METHOD_RUN_KEYS = {
+    "dscv": {"dscv_epochs"},
+    "spr": {"dscv_epochs", "colloc_num", "sample_ratio", "spr_pretrain_epochs",
+            "spr_pinn_epochs", "spr_iterations"},
+    "dlga": {"dlga_samples", "dlga_population", "dlga_generations"},
 }
+RUN_KEYS = COMMON_RUN_KEYS.union(*METHOD_RUN_KEYS.values())
 PDE_REFERENCE_RHS = {
     # These coefficient-bearing forms are documented by the packaged generators/loaders.
     "burgers": "-u*u_x + 0.1*u_xx",
@@ -166,7 +167,6 @@ PDE_REFERENCE_RHS = {
 }
 METRIC_PROTOCOL_VERSION = "2.1"
 PDE_SUPPORT_METRIC_VERSION = "2.0"
-SR_STRUCTURE_METRIC_VERSION = "1.0"
 
 
 def _deep_update(target, changes):
@@ -453,7 +453,7 @@ def dataset_catalog():
     excluded = {n: "Broken loader; excluded by kd.dataset._catalog" for n in KNOWN_BROKEN_DATASETS}
     excluded.update(
         {
-            "TLC/" + n: "Steady-state data; no integrated time-dependent loader"
+            "data/tlc/" + n: "Steady-state data; no integrated time-dependent loader"
             for n in TLC_UNSUPPORTED_STEADY_STATE
         }
     )
@@ -531,6 +531,10 @@ def build_experiments(
             if unknown_run:
                 raise ValueError(f"Unknown run options: {sorted(unknown_run)}")
             _deep_update(run, config.get("run", {}))
+            # Resolve overrides first, then retain only this adapter's budget.
+            # Frozen cases are read as stored; only newly planned cases change.
+            run_keys = COMMON_RUN_KEYS | METHOD_RUN_KEYS.get(model, set())
+            run = {key: value for key, value in run.items() if key in run_keys}
             data_params = {}
             if name == "pdeformer_sinus" and profile == "smoke":
                 data_params.update(n_pde=1, n_x=32, n_t=21)
@@ -679,7 +683,7 @@ def _load_instances(case):
 
         keys = kwargs.pop("keys", None)
         kwargs.setdefault("nx", 512)
-        with (ROOT / "kd/dataset/WaveBreaking.pkl").open("rb") as f:
+        with (ROOT / "kd/dataset/data/wave_breaking/WaveBreaking.pkl").open("rb") as f:
             waves = pickle.load(f)
         for key in keys if keys is not None else sorted(waves):
             t, x, u = point_cloud_to_regular_grid(waves[key], **kwargs)
@@ -696,7 +700,7 @@ def _load_instances(case):
             from kd.dataset._provenance import source_evidence
 
             dataset.protocol_metadata = {
-                "source_asset_id": "WaveBreaking.pkl", "source_curve_id": str(key),
+                "source_asset_id": "data/wave_breaking/WaveBreaking.pkl", "source_curve_id": str(key),
                 "source_evidence": source_evidence(name),
                 "projection_parameters": copy.deepcopy(kwargs),
                 "raw_rows": len(waves[key]), "projected_shape": list(u.T.shape),
@@ -919,351 +923,6 @@ def regression_metrics(y, prediction):
         "test_rmse": math.sqrt(mse),
         "test_nrmse": math.sqrt(mse / variance) if variance > 0 else (0.0 if mse == 0 else None),
         "test_r2": 1.0 - mse / variance if variance > 0 else None,
-    }
-
-
-_PREFIX_ARITY = {
-    "add": 2,
-    "sub": 2,
-    "mul": 2,
-    "div": 2,
-    "pow": 2,
-    "n2": 1,
-    "n3": 1,
-    "n4": 1,
-    "neg": 1,
-    "sin": 1,
-    "cos": 1,
-    "tan": 1,
-    "exp": 1,
-    "expneg": 1,
-    "log": 1,
-    "sqrt": 1,
-    "abs": 1,
-    "tanh": 1,
-}
-
-
-def _prefix_sympy(text):
-    """Parse the comma-separated prefix notation used by PDE discovery models."""
-    import sympy as sp
-
-    tokens = [token.strip() for token in text.split(",") if token.strip()]
-    if not tokens or tokens[0].lower() not in {*_PREFIX_ARITY, "diff", "diff2", "diff3"}:
-        return None
-    position = 0
-
-    def parse():
-        nonlocal position
-        if position >= len(tokens):
-            raise ValueError("Incomplete prefix expression")
-        token = tokens[position]
-        position += 1
-        lower = token.lower()
-        if lower in {"diff", "diff2", "diff3"}:
-            field, coordinate = parse(), parse()
-            order = {"diff": 1, "diff2": 2, "diff3": 3}[lower]
-            field_name = str(field).replace("1", "")
-            axis = {"x1": "x", "x2": "y", "x3": "z"}.get(str(coordinate), str(coordinate))
-            return sp.Symbol(f"{field_name}_{axis * order}")
-        if lower in _PREFIX_ARITY:
-            args = [parse() for _ in range(_PREFIX_ARITY[lower])]
-            operations = {
-                "add": lambda a, b: a + b,
-                "sub": lambda a, b: a - b,
-                "mul": lambda a, b: a * b,
-                "div": lambda a, b: a / b,
-                "pow": lambda a, b: a**b,
-                "n2": lambda a: a**2,
-                "n3": lambda a: a**3,
-                "n4": lambda a: a**4,
-                "neg": lambda a: -a,
-                "sin": sp.sin,
-                "cos": sp.cos,
-                "tan": sp.tan,
-                "exp": sp.exp,
-                "expneg": lambda a: sp.exp(-a),
-                "log": sp.log,
-                "sqrt": sp.sqrt,
-                "abs": sp.Abs,
-                "tanh": sp.tanh,
-            }
-            return operations[lower](*args)
-        if lower == "const":
-            return sp.Symbol("const")
-        try:
-            return sp.Float(token)
-        except ValueError:
-            aliases = {"u1": "u", "u2": "v", "u3": "w"}
-            return sp.Symbol(aliases.get(lower, token))
-
-    result = parse()
-    if position != len(tokens):
-        raise ValueError("Extra tokens in prefix expression")
-    return result
-
-
-_PRETTY_SUBSCRIPT_DIGITS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
-_PRETTY_SUPERSCRIPT_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
-
-
-def _normalize_pretty_expression(text):
-    """Translate unambiguous single-line PhySO display glyphs to infix text.
-
-    Multi-line SymPy pretty output encodes fractions and powers by position;
-    flattening it would change the expression, so leave it unparsed.
-    """
-    if text.isascii():
-        return text
-    if "\n" in text or "\r" in text:
-        return None
-    text = text.translate(_PRETTY_SUBSCRIPT_DIGITS)
-    text = (
-        text.replace("⋅", "*")
-        .replace("×", "*")
-        .replace("−", "-")
-        .replace("π", "pi")
-    )
-    text = re.sub(
-        r"(?<=[\w)])([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)",
-        lambda match: f"**({match.group(1).translate(_PRETTY_SUPERSCRIPT_DIGITS)})",
-        text,
-    )
-    return text if text.isascii() else None
-
-
-def expression_sympy(text, variable_names=()):
-    """Convert common baseline expression formats to one SymPy expression."""
-    import sympy as sp
-
-    if text is None or not str(text).strip():
-        return None
-    text = str(text).strip()
-    if ";" in text:
-        return None
-    if "=" in text:
-        text = text.split("=", 1)[1].strip()
-    text = _normalize_pretty_expression(text)
-    if text is None:
-        return None
-    try:
-        prefix = _prefix_sympy(text)
-        if prefix is not None:
-            return prefix
-    except (TypeError, ValueError, IndexError):
-        return None
-    symbols = {name: sp.Symbol(name) for name in variable_names}
-    for index, name in enumerate(variable_names):
-        symbols[f"X{index}"] = symbols[name]
-        symbols[f"x_{index}"] = symbols[name]
-    if len(variable_names) == 1:
-        symbols["x"] = symbols[variable_names[0]]
-    for compact, expanded in {
-        "ut": "u_t",
-        "ux": "u_x",
-        "uxx": "u_xx",
-        "uxxx": "u_xxx",
-        "uy": "u_y",
-        "uyy": "u_yy",
-        "uyyy": "u_yyy",
-        "uxy": "u_xy",
-    }.items():
-        symbols[compact] = symbols.get(expanded, sp.Symbol(expanded))
-    functions = {
-        "add": lambda a, b: a + b,
-        "sub": lambda a, b: a - b,
-        "mul": lambda a, b: a * b,
-        "div": lambda a, b: a / b,
-        "pow": lambda a, b: a**b,
-        "n2": lambda a: a**2,
-        "n3": lambda a: a**3,
-        "n4": lambda a: a**4,
-        "neg": lambda a: -a,
-        "inv": lambda a: 1 / a,
-        "max": sp.Max,
-        "min": sp.Min,
-        "abs": sp.Abs,
-        "Abs": sp.Abs,
-        "sin": sp.sin,
-        "cos": sp.cos,
-        "tan": sp.tan,
-        "exp": sp.exp,
-        "expneg": lambda a: sp.exp(-a),
-        "log": sp.log,
-        "sqrt": sp.sqrt,
-        "tanh": sp.tanh,
-        "pi": sp.pi,
-    }
-    text = re.sub(r"\b(?:numpy|np|math)\.", "", text).replace("^", "**")
-    try:
-        return sp.sympify(text, locals={**functions, **symbols})
-    except (TypeError, ValueError, SyntaxError, sp.SympifyError):
-        return None
-
-
-def _structural_node(node, variable_symbols):
-    """Return a coefficient-free expression signature and aligned coefficients.
-
-    Numeric exponents are retained because they define term form (``x**2`` is
-    structurally different from ``x**3``).  Other numeric constants are treated
-    as coefficients, including scales and offsets inside function arguments.
-    """
-    import sympy as sp
-
-    variables = set(variable_symbols)
-    if not (node.free_symbols & variables) and node.is_number:
-        try:
-            value = float(node.evalf())
-        except (TypeError, ValueError, OverflowError):
-            value = None
-        return ("constant",), ([] if value is None else [value])
-    if isinstance(node, sp.Symbol):
-        return ("symbol", str(node)), []
-    if isinstance(node, sp.Add):
-        records = [_structural_term_record(arg, variables) for arg in node.args]
-        records.sort(key=lambda item: repr(item[0]))
-        return (
-            ("add", tuple(item[0] for item in records)),
-            [value for _, values in records for value in values],
-        )
-    if isinstance(node, sp.Mul):
-        scale = sp.S.One
-        children = []
-        for arg in node.args:
-            if not (arg.free_symbols & variables) and arg.is_number:
-                scale *= arg
-            else:
-                children.append(_structural_node(arg, variables))
-        try:
-            coefficients = [float(scale.evalf())]
-        except (TypeError, ValueError, OverflowError):
-            coefficients = []
-        children.sort(key=lambda item: repr(item[0]))
-        signatures = tuple(item[0] for item in children)
-        coefficients.extend(value for _, values in children for value in values)
-        if not signatures:
-            return ("constant",), coefficients
-        if len(signatures) == 1:
-            return signatures[0], coefficients
-        return ("mul", signatures), coefficients
-    if isinstance(node, sp.Pow):
-        base_signature, coefficients = _structural_node(node.base, variables)
-        # The exponent is part of the term definition, not a fitted coefficient.
-        exponent_signature = sp.srepr(sp.simplify(node.exp))
-        return ("pow", base_signature, exponent_signature), coefficients
-    if isinstance(node, sp.Function):
-        arguments = [_structural_term_record(arg, variables) for arg in node.args]
-        return (
-            (node.func.__name__, tuple(item[0] for item in arguments)),
-            [value for _, values in arguments for value in values],
-        )
-    children = [_structural_node(arg, variables) for arg in node.args]
-    return (
-        (node.func.__name__, tuple(item[0] for item in children)),
-        [value for _, values in children for value in values],
-    )
-
-
-def _structural_term_record(term, variable_symbols):
-    """Return one additive term's signature and coefficient vector."""
-    import sympy as sp
-
-    signature, coefficients = _structural_node(term, variable_symbols)
-    if not isinstance(term, sp.Mul) and not (
-        not (term.free_symbols & set(variable_symbols)) and term.is_number
-    ):
-        # Every nonconstant additive term has an amplitude, even when it is 1.
-        coefficients = [1.0, *coefficients]
-    return signature, coefficients
-
-
-def _structural_terms(expression, variable_symbols):
-    """Expand algebraic sums and return sorted term records."""
-    import sympy as sp
-
-    # Full simplify can be extremely expensive for large GP expressions and is
-    # unnecessary for term-support extraction. SymPy parsing has already
-    # canonicalized elementary arithmetic; expansion exposes additive support.
-    expanded = sp.expand(expression)
-    terms = sp.Add.make_args(expanded)
-    records = [_structural_term_record(term, set(variable_symbols)) for term in terms]
-    return sorted(records, key=lambda item: (repr(item[0]), tuple(item[1])))
-
-
-def _relative_coefficient_error(discovered_records, truth_records):
-    """Return aligned relative L2 error after structural equivalence is known."""
-    import numpy as np
-
-    discovered = np.asarray(
-        [value for _, values in discovered_records for value in values], dtype=float
-    )
-    truth = np.asarray([value for _, values in truth_records for value in values], dtype=float)
-    if discovered.shape != truth.shape or not np.isfinite(discovered).all() or not np.isfinite(truth).all():
-        return None
-    denominator = float(np.linalg.norm(truth))
-    numerator = float(np.linalg.norm(discovered - truth))
-    return numerator / denominator if denominator else numerator
-
-
-def expression_metrics(expression, ground_truth=None, variable_names=(), evaluate_algebraic=True):
-    """Return complexity, structural recovery, and separate coefficient error.
-
-    ``exact_recovery`` is retained as the public compatibility field, but from
-    protocol 2.1 it means exact additive-term structural recovery while ignoring
-    numeric coefficients.  Strict algebraic equality remains available as
-    ``algebraic_exact_recovery``.
-    """
-    import sympy as sp
-
-    discovered = expression_sympy(expression, variable_names)
-    complexity_text = str(expression).split("=", 1)[-1]
-    tokens = re.findall(
-        r"[A-Za-z_]\w*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\*\*|[-+*/^]",
-        complexity_text,
-    )
-    complexity = len(tokens) if tokens else None
-    structural = None
-    algebraic = None
-    coefficient_error = None
-    truth = expression_sympy(ground_truth, variable_names)
-    if discovered is not None and truth is not None:
-        try:
-            algebraic = (
-                int(sp.simplify(discovered - truth) == 0)
-                if evaluate_algebraic else None
-            )
-        except (TypeError, ValueError, NotImplementedError):
-            algebraic = None
-        try:
-            symbols = [sp.Symbol(name) for name in variable_names]
-            if not symbols:
-                symbols = sorted(discovered.free_symbols | truth.free_symbols, key=str)
-            discovered_records = _structural_terms(discovered, symbols)
-            truth_records = _structural_terms(truth, symbols)
-            structural = int(
-                [record[0] for record in discovered_records]
-                == [record[0] for record in truth_records]
-            )
-            if structural:
-                coefficient_error = _relative_coefficient_error(
-                    discovered_records, truth_records
-                )
-        except (TypeError, ValueError, NotImplementedError, OverflowError):
-            structural = None
-    return {
-        "ground_truth_expression": ground_truth,
-        "expression_complexity": complexity,
-        "exact_recovery": structural,
-        "structural_recovery": structural,
-        "exact_recovery_semantics": "additive_term_structure_ignoring_numeric_coefficients",
-        "structural_recovery_metric_version": SR_STRUCTURE_METRIC_VERSION,
-        "algebraic_exact_recovery": algebraic,
-        "coefficient_error": coefficient_error,
-        "recovery_evaluator_status": (
-            "not_applicable"
-            if ground_truth in (None, "")
-            else ("evaluated" if structural is not None else "unparsed")
-        ),
     }
 
 
@@ -1629,12 +1288,17 @@ def _train_dscv_regression(problem, case, params):
 
     Program.task.x = [problem["X_train"][:, i : i + 1] for i in range(problem["X_train"].shape[1])]
     result = fit_call(model.train, n_epochs=case["run_params"]["dscv_epochs"], verbose=False)
-    return {
-        "expression": str(result.get("expression", "")),
+    from kd.model.discover.regression_predictor import FrozenRegressionPredictor
+
+    predictor = FrozenRegressionPredictor(result["program"], problem["variable_names"])
+    return _score_regression({
+        "expression": predictor.expression,
         "reward": result.get("r"),
         **_model_stop_reason(model),
-        "notes": "DISCOVER regression bridge; no fixed-coefficient held-out prediction API. test_mse is unavailable.",
-    }
+        "native_display_expression": str(result.get("expression", "")),
+        "method_provenance": predictor.provenance(),
+        "notes": "DISCOVER STRidge regression bridge; fixed training coefficients and native tokens evaluated on held-out X.",
+    }, problem["y_test"], lambda: predictor.predict(problem["X_test"]))
 
 
 def run_regression(problem, case, *, pretrain_cache=None):
@@ -1762,10 +1426,10 @@ def run_regression(problem, case, *, pretrain_cache=None):
             {
                 "expression": expression,
                 "notes": (
-                    "Classic polynomial-library SINDy with STLSQ."
+                    f"SINDy STLSQ with the declared {model.feature_library} library."
                     if name == "sindy"
                     else (
-                        "PySINDy polynomial library with the SR3 optimizer."
+                        f"PySINDy SR3 with the declared {model.feature_library} library."
                         if name == "pysindy"
                         else (
                             "LLM-SR program-skeleton search with numerically fitted constants."
@@ -1792,6 +1456,18 @@ def run_regression(problem, case, *, pretrain_cache=None):
         variable_names=problem["variable_names"],
         details=problem["metadata"],
     )
+    if name in {"sindy", "pysindy"}:
+        result["search_space"] = {
+            "policy": "explicit_tabular_feature_library",
+            "feature_library": model.feature_library,
+            "polynomial_degree": model.polynomial_degree,
+            "normalize_columns": model.normalize_columns,
+            "normalize_target": model.normalize_target,
+            "debias": model.debias,
+            "feature_names": list(model.feature_names_),
+            "rational_shift_scales": list(model.rational_shift_scales),
+            "resolved_rational_shifts": getattr(model, "rational_shifts_", []),
+        }
     if name in {"gplearn", "physo", "pyoperon", "pysr", "dso", "dscv", "spr", "symbolicgpt"}:
         operators = (
             params.get("allowed_symbols", "").split(",")
@@ -2463,13 +2139,21 @@ def run_pde(dataset, case):
             )
             model.import_dataset(train_dataset, **kwargs)
             found = fit_call(model.train, n_epochs=options["dscv_epochs"], verbose=False)
-            result = {"expression": str(found.get("expression", "")), "reward": found.get("r")}
-        elif name == "pysindy" and getattr(model, "library_kind", None):
+            from kd.model.discover.export import scalar_pde_rhs
+
+            native_expression = str(found.get("expression", ""))
+            result = {"expression": scalar_pde_rhs(native_expression), "reward": found.get("r"),
+                      "native_expression_display": native_expression,
+                      "equation_export_status": "scalar_spatial_chain_rule_v1"}
+        elif name in {"sindy", "pysindy"} and getattr(model, "library_kind", None):
             fit_call(model.fit_dataset, train_dataset)
             result = {
                 "expression": "u_t = " + str(model.best_expression_),
                 "n_train": model.n_train_,
-                "notes": "Explicit PDE library; dimensionless SR3 and selected-support least-squares refit.",
+                "notes": "Explicit PDE library; dimensionless " + ("STLSQ" if name == "sindy" else "SR3") + " and selected-support least-squares refit.",
+                "search_space": {"library_kind": model.library_kind,
+                                 "coordinate_terms": model.coordinate_terms,
+                                 "feature_names": model.feature_names_},
             }
         elif name in {"sindy", "pysindy"}:
             X, y, variable_names = pde_sindy_problem(train_dataset, **sindy_pde_options)
@@ -2500,6 +2184,8 @@ def run_pde(dataset, case):
                 "native_expression_display": str(model.best_pde_),
                 "equation_export_status": model.equation_export_status_,
                 "aic": float(model.best_score_),
+                "sga_division_mode": model.division_mode,
+                "sga_numerical_rejections": getattr(model.context_, "numerical_rejections", 0),
             }
             if model.best_expression_ is None:
                 result.update(status="error", error="SGA fitted equation export failed: "
@@ -2526,10 +2212,18 @@ def run_pde(dataset, case):
         elif name == "eqgpt":
             fit_call(model.fit, train_dataset, equation_name=case["dataset"])
             result = {
-                "expression": str(model.best_pde_),
+                "expression": model.best_expression_,
+                "native_expression_display": str(model.best_pde_),
+                "equation_export_status": model.equation_export_status_,
+                "eqgpt_equation_form": model.equation_form,
+                "eqgpt_spatial_terms": model.spatial_terms if model.equation_form == "evolution_1d" else None,
+                "eqgpt_coefficient_export": model.coefficient_export_,
                 "reward": float(model.best_award_),
-                "notes": "EqGPT handbook pretraining excludes the target row only for recognized equation names.",
+                "notes": "EqGPT handbook pretraining excludes recognized names only. Explicit adapter exports surrogate least-squares coefficients, without upstream PINN refinement.",
             }
+            if model.best_expression_ is None:
+                result.update(status="error", error="EqGPT has no evaluable coefficient equation: "
+                              + model.equation_export_status_)
         else:
             fit_call(model.fit, train_dataset)
             if name == "pdefind":
@@ -2793,6 +2487,9 @@ def _base_row(case, instance=None, target=None):
         equation_residual_total_points=None,
         equation_residual_finite_coverage=None,
         coefficient_error=None,
+        coefficient_error_metric_version=(
+            SR_COEFFICIENT_METRIC_VERSION if case.get("task") in {"sr", "ode"} else None
+        ),
         coefficient_recovery=None,
         recovery_eligible=recovery_eligibility(case),
         recovery_evaluator_status=("not_certified" if case["model"] in {"pdefind_nd", "implicit_pde"} else
@@ -3155,6 +2852,7 @@ CSV_FIELDS = [
     "equation_residual_total_points",
     "equation_residual_finite_coverage",
     "coefficient_error",
+    "coefficient_error_metric_version",
     "coefficient_recovery",
     "coefficient_recovery_rtol",
     "coefficient_recovery_atol",
@@ -3230,6 +2928,7 @@ CSV_FIELDS = [
 
 
 AGGREGATE_FIELDS = [
+    "coefficient_error_metric_version",
     "method_config_hash", "execution_policy_hash", "evaluation_protocol_hash", "experiment_identity_hash",
     "benchmark_role", "profile", "regime",
     "resource_policy_hash", "resource_slot", "n_resource_limit",
@@ -3305,6 +3004,7 @@ def aggregate_results(rows):
         if row.get("model") == "reference":
             continue
         version = row.get("metric_protocol_version") or "legacy/unknown"
+        coefficient_version = row.get("coefficient_error_metric_version") or "legacy/unknown"
         execution = row.get("execution_protocol_version") or "legacy/unknown"
         data_version = row.get("dataset_protocol_version") or "legacy/unknown"
         scientific_task = row.get("scientific_task") or "legacy/unknown"
@@ -3315,12 +3015,12 @@ def aggregate_results(rows):
         # Actual row timing wins over an unbound hash from an adapter-only fixture.
         if row.get("execution_policy"):
             dimensions = (*dimensions[:3], execution_policy_hash(row["execution_policy"]), *dimensions[4:])
-        common = (version, execution, data_version, resource_hash, *dimensions)
+        common = (version, coefficient_version, execution, data_version, resource_hash, *dimensions)
         groups.setdefault((*common, "all_configurations", "all", "all", "all"), []).append(row)
         groups.setdefault((*common, row.get("method_config_hash", "legacy/unknown"),
                            scientific_task, row["task"], row["model"]), []).append(row)
     aggregates = []
-    for (version, execution, data_version, resource_hash, role, profile, regime, timing_hash,
+    for (version, coefficient_version, execution, data_version, resource_hash, role, profile, regime, timing_hash,
          evaluation_hash, identity_hash, config_hash, scientific_task, task, model), group in sorted(groups.items(), key=repr):
         statuses = [row.get("status") for row in group]
         runtimes = _numeric_values(group, "runtime")
@@ -3384,6 +3084,7 @@ def aggregate_results(rows):
         aggregates.append(
             {
                 "metric_protocol_version": version,
+                "coefficient_error_metric_version": coefficient_version,
                 "execution_protocol_version": execution,
                 "dataset_protocol_version": data_version,
                 "scientific_task": scientific_task,

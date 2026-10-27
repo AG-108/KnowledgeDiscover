@@ -76,7 +76,7 @@ def training_overlap(model, dataset):
             "scope": "synthetic grammar permits related algebraic families",
             "evidence": [
                 "kd/model/kd_symbolicgpt.py:_build_pretrain_corpus and fit",
-                "kd/dataset/SymbolicGPT/datasets/*/config.txt",
+                "kd/dataset/data/symbolicgpt/experiments/*/config.txt",
             ],
             "checkpoint_overlap": "not_applicable; generated per-fit corpus",
             "real_observation_use_in_pretraining": False,

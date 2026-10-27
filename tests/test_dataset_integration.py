@@ -116,7 +116,7 @@ def test_runtime_failure_does_not_hide_method_mismatch(monkeypatch):
 
 @pytest.mark.parametrize("changed", [
     "kd/dataset/data/function_sets.csv",
-    "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/test/test.xlsx",
+    "kd/dataset/data/solid/data_rubber/test/test.xlsx",
     "examples/_common.py",
     "kd/model/eqgpt/data/PDE_dataset_0725.xlsx",
     "kd/model/eqgpt/data/dict_datas_0725.json",
@@ -126,8 +126,8 @@ def test_actual_dependencies_reject_tampering_and_allow_checkout_move(tmp_path, 
     paths = [
         "run_benchmark.py", "examples/_common.py", "kd/dataset/data/benchmarks.csv",
         "kd/dataset/data/function_sets.csv",
-        "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/train/train.xlsx",
-        "kd/dataset/Discovery_of_soild_consititutive/data/data_rubber/test/test.xlsx",
+        "kd/dataset/data/solid/data_rubber/train/train.xlsx",
+        "kd/dataset/data/solid/data_rubber/test/test.xlsx",
         "kd/model/eqgpt/data/PDE_dataset_0725.xlsx",
         "kd/model/eqgpt/data/dict_datas_0725.json",
     ]
@@ -293,8 +293,8 @@ def test_pending_observations_are_tracked_without_new_fit_weight(tmp_path):
     assert row["role"] == "observation_or_definition"
     assert row["datasets"] == ["diffusion_raw"]
     assert row["integration"][0]["status"] == "not_integrated"
-    assert _role("EqGPT/results_save/awards.csv") == "upstream_result"
-    assert _role("DeepSymbolicOptimization/dso/dso/task/control/data/Pendulum-v0/model-td3.pkl") == "training_asset"
+    assert _role("data/eqgpt/results_save/awards.csv") == "upstream_result"
+    assert _role("data/dso/dso/dso/task/control/data/Pendulum-v0/model-td3.pkl") == "training_asset"
     assert _role("data/function_sets.csv") == "grammar_definition"
 
 

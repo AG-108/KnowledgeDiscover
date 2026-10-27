@@ -16,7 +16,7 @@ from kd.dataset._metadata import pending_datasets
 
 @pytest.fixture
 def source_root(tmp_path):
-    directory = tmp_path / "FDE/data"
+    directory = tmp_path / "data/fde"
     directory.mkdir(parents=True)
     x = np.array([0.0, 0.5, 1.0])
     t = np.array([0.0, 0.1, 0.4, 1.0, 2.0])
@@ -190,7 +190,7 @@ def test_fde_aliases_are_inventory_entries_without_independent_fits(source_root)
     assert aliases.isdisjoint(catalog)
     assert all(pending[name]["benchmark_role"] == "duplicate" for name in aliases)
     report = asset_manifest(root=source_root)
-    field = next(row for row in report["assets"] if row["path"] == "FDE/data/pt_fade.mat")
+    field = next(row for row in report["assets"] if row["path"] == "data/fde/pt_fade.mat")
     assert field["datasets"] == ["fde_pt_fade", "fde_pt_fade_pde"]
     assert "u=f(x,t)" in field["targets"]
 
@@ -218,7 +218,7 @@ def test_response_config_dry_run_uses_all_sr_adapters_and_five_ready_records(tmp
 
 @pytest.mark.external_data(
     *(
-        spec["path"].replace("FDE/", "kd/dataset/FDE/", 1)
+        spec["path"].replace("data/fde/", "kd/dataset/data/fde/", 1)
         for name, spec in FDE_SPECS.items()
         if name in FDE_READY_DATASETS
     )

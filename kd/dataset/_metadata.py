@@ -104,19 +104,19 @@ def dataset_metadata(name, task, *, family=None):
                     reference_status="generator_declared", instance_policy="multi_trajectory_system",
                     benchmark_role="development" if name[9:] in development else "core_main")
     elif name == "ball_drop":
-        card.update(source_paths=["discovery-of-physics-from-data/data/Ball_drops_data.xls",
-                                  "discovery-of-physics-from-data/data/balls.txt"],
+        card.update(source_paths=["data/ball_drop/Ball_drops_data.xls",
+                                  "data/ball_drop/balls.txt"],
                     source_status="local_research_snapshot", benchmark_role="physical_extension",
                     target_definition="d(h)/dt,d(v)/dt conditioned on mass,diameter",
                     instance_policy="multi_trajectory_system", requirements=["trajectory_reference_validation"])
     elif name.startswith("cyt_"):
         from ._base import _CYT_CASE_ALIASES
 
-        card.update(scientific_task="turbulence_closure", physical_family="CYT",
+        card.update(scientific_task="turbulence_closure", physical_family="data/cyt",
                     target_definition="Mut=f(U,V,Ru,P,Ux,Uy,Vx,Vy,Px,Py,T,dis,Ma,AoA,Re)",
                     split_protocol="spatial_block_holdout", reference_status="unknown",
                     source_status="provenance_pending", benchmark_role="physical_extension",
-                    source_paths=[f"CYT/{_CYT_CASE_ALIASES[name[4:]]}/Output/FlowFeature.dat"],
+                    source_paths=[f"data/cyt/{_CYT_CASE_ALIASES[name[4:]]}/FlowFeature.dat"],
                     requirements=["unit_and_source_verification", "cross_case_validation"],
                     integration_status="within_case_spatial_protocol; cross_case_OOD_not_established")
     elif name in SOLID_SUBDIRS:
@@ -128,7 +128,7 @@ def dataset_metadata(name, task, *, family=None):
                                    "within_material_rate_holdout",
                     instance_policy="source_curve" if name == "solid_dif" else "source_material_study",
                     reference_status="unknown", source_status="local_research_snapshot",
-                    source_paths=[f"Discovery_of_soild_consititutive/data/{subdir}/{pattern}"],
+                    source_paths=[f"data/solid/{subdir}/{pattern}"],
                     benchmark_role="physical_extension",
                     requirements=["cross_study_material_identity", "source_unit_verification"],
                     integration_status="source_instances_available; cross_study_identity_pending")
@@ -138,14 +138,14 @@ def dataset_metadata(name, task, *, family=None):
                     instance_policy="official_train_test_pair", reference_status="unknown",
                     source_status="local_research_snapshot", benchmark_role="physical_extension",
                     source_paths=[
-                        f"Discovery_of_soild_consititutive/data/data_rubber/{split}/*.xlsx"
+                        f"data/solid/data_rubber/{split}/*.xlsx"
                         for split in (("train", "test") if name == "rubber_train" else ("test",))
                     ])
     elif name.startswith("tlc_"):
         from ._catalog import _TLC_TIME_SERIES_FILES
 
         regular = {"tlc_burgers1d", "tlc_heat_longtime", "tlc_heat_multiscale_lesspoints"}
-        card.update(source_paths=["TLC/" + _TLC_TIME_SERIES_FILES[name]],
+        card.update(source_paths=["data/tlc/" + _TLC_TIME_SERIES_FILES[name]],
                     physical_family="TLC_" + name.split("_")[1], benchmark_role="physical_extension")
         if name != "tlc_burgers1d":
             card.update(integration_status="equation_adapter_available_or_source_blocked", requirements=[
@@ -157,15 +157,15 @@ def dataset_metadata(name, task, *, family=None):
             card["target_definition"] = "wave PDE; temporal order and coefficients require source verification"
     elif name == "wdwake":
         card.update(physical_family="wake", target_definition="coupled two_velocity_field_PDE",
-                    source_paths=["WDwake/TI8_U.npy", "WDwake/TI8_V.npy"],
+                    source_paths=["data/wdwake/TI8_U.npy", "data/wdwake/TI8_V.npy"],
                     benchmark_role="physical_extension", integration_status="blocked_physical_protocol",
                     requirements=["physical_coordinates_units", "anisotropic_spacing", "boundary_conditions"])
     elif name.startswith("vgs_"):
         card.update(physical_family="VGS_" + name.split("_")[1], target_definition="h_t=F(h,derivatives)",
-                    source_paths=[f"ViscousGravityCurrent/data/{name}.dat"], benchmark_role="physical_extension",
+                    source_paths=[f"data/vgs/{name}.dat"], benchmark_role="physical_extension",
                     requirements=["same_family_window_split", "boundary_and_unit_verification"])
     elif name == "wave_breaking":
-        card.update(physical_family="wave_breaking", source_paths=["WaveBreaking.pkl"],
+        card.update(physical_family="wave_breaking", source_paths=["data/wave_breaking/WaveBreaking.pkl"],
                     instance_policy="wave_record", benchmark_role="physical_extension",
                     target_definition="wave_elevation_time_derivative",
                     requirements=["projection_error", "source_geometry_and_boundary"])
@@ -231,12 +231,12 @@ def pending_datasets():
                      "target_definition": reason})
 
     for path in TLC_UNSUPPORTED_STEADY_STATE:
-        add("tlc_steady_" + path.split("/")[-1][:-4], "steady_pde", ["TLC/" + path],
+        add("tlc_steady_" + path.split("/")[-1][:-4], "steady_pde", ["data/tlc/" + path],
             "steady residual, source/boundary and geometry split", family="TLC_steady")
-    prefix = "Discover_Green_function/dso/task/pde/"
+    prefix = "data/green/"
     for family in ("advection", "helmholtz", "negative_helmholtz", "laplace", "periodic_helmholtz", "jump_green"):
-        folder = "data2" if family == "jump_green" else "data"
-        add("green_" + family, "green_operator_inverse", [prefix + folder + "/" + family + ".mat"],
+        folder = "data2/" if family == "jump_green" else ""
+        add("green_" + family, "green_operator_inverse", [prefix + folder + family + ".mat"],
             "forcing-response column split and integral forward loss", family="green_" + family)
         if family != "advection":
             for noise in (1, 5, 10):
@@ -245,30 +245,30 @@ def pending_datasets():
                     "noise protocol and integral forward loss", family="green_" + family, role="noise_variant")
     for k in (6, 9):
         add(f"green_periodic_helmholtz_k{k}", "green_operator_inverse",
-            [f"{prefix}data/periodic_helmholtz_k={k}.mat"], "parameter holdout and integral forward loss",
+            [f"{prefix}periodic_helmholtz_k={k}.mat"], "parameter holdout and integral forward loss",
             family="green_periodic_helmholtz", role="parameter_variant")
     for family in ("negative_helmholtz", "periodic_helmholtz"):
         add("green_" + family + "_data2", "green_operator_inverse", [prefix + f"data2/{family}.mat"],
             "different bytes from data version; source identity unresolved", family="green_" + family,
             role="unresolved_variant")
-    add("pyqg_subgrid", "turbulence_closure", [prefix + "data/eddy_forcing1_run=*_scipy.nc"],
+    add("pyqg_subgrid", "turbulence_closure", ["data/pyqg/eddy_forcing1_run=*_scipy.nc"],
         "field closure targets, filtering and run holdout", family="pyqg")
     fields = [
         ("diffusion_raw", "data/Diffusion_equation.txt", "evolution_pde",
          "source layout, coordinates and governing equation unverified; cannot substitute Heat"),
         ("beam", "data/Beam_equation.mat", "evolution_pde", "verify temporal/spatial derivative orders"),
         ("klein_gordon", "data/KG_equation.mat", "evolution_pde", "second temporal derivative adapter"),
-        ("wave", "EqGPT/data/Wave_equation/wave.mat", "evolution_pde", "second temporal derivative adapter"),
-        ("burgers2d", "EqGPT/data/Burgers_2D/Burgers2D.mat", "evolution_pde", "2D scalar PDE adapter"),
-        ("implicit_mixed", "EqGPT/data/Eq_6_2_12/data_Eq_6_2_12.csv", "evolution_pde", "mixed u_xt implicit equation"),
-        ("pde_compound_eqgpt", "EqGPT/data/PDE_compound/PDE_compound.csv", "evolution_pde", "source sign conflict and high reference residual"),
-        ("laplace_disk", "EqGPT/data/Possion_equation/Possion_x_y.xlsx", "steady_pde", "steady Laplace residual and disk geometry"),
-        ("laplace_smile", "EqGPT/data/Laplacian_smile/Laplacian_smile.xlsx", "steady_pde", "steady Laplace residual and mask"),
-        ("poisson_eitech", "EqGPT/data/Laplacian_EITech/Laplacian_EITech.xlsx", "steady_pde", "steady Poisson residual and source"),
+        ("wave", "data/eqgpt/Wave_equation/wave.mat", "evolution_pde", "second temporal derivative adapter"),
+        ("burgers2d", "data/eqgpt/Burgers_2D/Burgers2D.mat", "evolution_pde", "2D scalar PDE adapter"),
+        ("implicit_mixed", "data/eqgpt/Eq_6_2_12/data_Eq_6_2_12.csv", "evolution_pde", "mixed u_xt implicit equation"),
+        ("pde_compound_eqgpt", "data/eqgpt/PDE_compound/PDE_compound.csv", "evolution_pde", "source sign conflict and high reference residual"),
+        ("laplace_disk", "data/eqgpt/Possion_equation/Possion_x_y.xlsx", "steady_pde", "steady Laplace residual and disk geometry"),
+        ("laplace_smile", "data/eqgpt/Laplacian_smile/Laplacian_smile.xlsx", "steady_pde", "steady Laplace residual and mask"),
+        ("poisson_eitech", "data/eqgpt/Laplacian_EITech/Laplacian_EITech.xlsx", "steady_pde", "steady Poisson residual and source"),
     ]
     for name, path, physical, reason in fields:
         add(name, physical, [path], reason)
-    dso = "DeepSymbolicOptimization/dso/dso/task/regression/data/"
+    dso = "data/dso/"
     for name in [f"Custom-{i}" for i in range(1, 24)] + ["Test-1", "PiecewiseFunction-1"]:
         paths = [dso + name + ".csv"]
         if name != "PiecewiseFunction-1":
@@ -282,24 +282,24 @@ def pending_datasets():
             family=name.split("-")[0], role="fixed_sample_variant",
             aliases=["dso_file_Test-1"] if name == "Nguyen-1" else [])
     duplicates = {
-        "fde_burgers_alias": ["FDE/data/burgers.mat"],
-        "fde_kdv_alias": ["FDE/data/KdV.mat"],
-        "kdv_aliases": ["data/Kdv.mat", "EqGPT/data/KdV_equation/KdV-PINN.mat"],
-        "burgers_sine_aliases": ["data/Burgers_equation.mat", "EqGPT/data/Burgers_equation/burgers_sine.mat"],
-        "klein_gordon_alias": ["EqGPT/data/KG_equation/KG_Exp.mat"],
-        "chafee_aliases": ["EqGPT/data/Chaffee_Infante_equation/CI.npy", "EqGPT/data/Chaffee_Infante_equation/x.npy", "EqGPT/data/Chaffee_Infante_equation/t.npy"],
-        "pde_divide_alias": ["EqGPT/data/PDE_divide/PDE_divide.npy"],
+        "fde_burgers_alias": ["data/fde/burgers.mat"],
+        "fde_kdv_alias": ["data/fde/KdV.mat"],
+        "kdv_aliases": ["data/Kdv.mat", "data/eqgpt/KdV_equation/KdV-PINN.mat"],
+        "burgers_sine_aliases": ["data/Burgers_equation.mat", "data/eqgpt/Burgers_equation/burgers_sine.mat"],
+        "klein_gordon_alias": ["data/eqgpt/KG_equation/KG_Exp.mat"],
+        "chafee_aliases": ["data/eqgpt/Chaffee_Infante_equation/CI.npy", "data/eqgpt/Chaffee_Infante_equation/x.npy", "data/eqgpt/Chaffee_Infante_equation/t.npy"],
+        "pde_divide_alias": ["data/eqgpt/PDE_divide/PDE_divide.npy"],
         "green_laplace_alias": [prefix + "data2/laplace.mat"],
     }
     for name, paths in duplicates.items():
         add(name, "duplicate_asset", paths, "byte-duplicate assets, excluded from independent task counts",
             role="duplicate")
-    add("fde_tsfade_fft_dat_alias", "duplicate_asset", ["FDE/data/tsfade_fft.dat"],
+    add("fde_tsfade_fft_dat_alias", "duplicate_asset", ["data/fde/tsfade_fft.dat"],
         "same field at rounded text precision; use fde_tsfade_fft", role="duplicate",
         aliases=["fde_tsfade_fft"])
-    add("symbolicgpt_generation_configs", "training_asset", ["SymbolicGPT/datasets/*/config.txt"],
+    add("symbolicgpt_generation_configs", "training_asset", ["data/symbolicgpt/experiments/*/config.txt"],
         "configuration only; sample corpus absent", role="training_asset")
-    add("eqgpt_equation_handbook", "training_asset", ["EqGPT/code/PDE_dataset_0725.xlsx"],
+    add("eqgpt_equation_handbook", "training_asset", ["data/eqgpt/handbook/PDE_dataset_0725.xlsx"],
         "pretraining equations, not held-out field observations", role="training_asset")
     from ._catalog import DATASET_REGISTRY
     return [row for row in rows if row["dataset"] not in DATASET_REGISTRY]

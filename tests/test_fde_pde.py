@@ -24,7 +24,7 @@ from kd.evaluation.fractional import method_view, temporal_views
 
 @pytest.fixture
 def field_root(tmp_path):
-    directory = tmp_path / "FDE/data"
+    directory = tmp_path / "data/fde"
     directory.mkdir(parents=True)
     x, t = np.linspace(0, 3, 40), np.arange(15.0)
     u = np.exp(-t[:, None] / 20) * np.sin(x[None, :]) + 0.03 * t[:, None]
@@ -242,9 +242,9 @@ def test_sga_export_keeps_default_term_weights_and_derivatives_of_generated_term
 
 
 @pytest.mark.external_data(
-    "kd/dataset/FDE/data/pt_fade.mat",
-    "kd/dataset/FDE/data/pt_fde.mat",
-    "kd/dataset/FDE/data/tsfade_fft.mat",
+    "kd/dataset/data/fde/pt_fade.mat",
+    "kd/dataset/data/fde/pt_fde.mat",
+    "kd/dataset/data/fde/tsfade_fft.mat",
 )
 def test_real_archive_fields_have_consistent_response_and_pde_views():
     for name in FDE_PDE_READY_DATASETS:

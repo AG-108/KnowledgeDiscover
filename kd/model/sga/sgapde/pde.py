@@ -153,7 +153,15 @@ def evaluate_mse(a_pde, context, is_term=False):
     else:
         # 2D --> 1D
         terms_values = np.hstack((context.default_terms, terms_values))
-        w, loss, mse, aic = Train(terms_values, context.ut.reshape(context.n * context.m, 1), 0, 1, context.config.aic_ratio)
+        try:
+            w, loss, mse, aic = Train(terms_values, context.ut.reshape(context.n * context.m, 1), 0, 1, context.config.aic_ratio)
+            if not np.isfinite(w).all() or np.isnan(aic):
+                raise np.linalg.LinAlgError("Nonfinite fitted SGA candidate")
+        except (np.linalg.LinAlgError, FloatingPointError):
+            # Reject this candidate, retaining other equations in the population.
+            context.numerical_rejections = getattr(context, "numerical_rejections", 0) + 1
+            w = np.zeros((terms_values.shape[1], 1))
+            aic = np.inf
 
     if is_term:
         return terms, w

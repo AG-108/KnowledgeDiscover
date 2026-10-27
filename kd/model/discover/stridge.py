@@ -197,9 +197,10 @@ class Regulations(object):
     set regulations to doudble check invalid expressions
 
     """
-    def __init__(self, max_depth= 3, spatial_error = True):
+    def __init__(self, max_depth= 3, spatial_error = True, require_state_variable=True):
         self.max_depth = max_depth
         self.spatial_error = spatial_error
+        self.require_state_variable = require_state_variable
         
     def apply_regulations(self, x, traversal, terms_token, depth):
         # symmetric regulations
@@ -240,7 +241,7 @@ class Regulations(object):
                 error_list.append('depth_limit')
                 omit_list.append(i)
             # import pdb;pdb.set_trace()
-            if 'u' not in repr(traversal): #in ['x1', 'x2','x3']:
+            if self.require_state_variable and 'u' not in repr(traversal):
                 error_list.append('violate physical constraint')
                 omit_list.append(i)
         return omit_list,error_list
@@ -264,7 +265,7 @@ class STRidge(object):
                  max_depth=4,
                  cut_ratio = 0.02,
                  spatial_error = False,
-                 const = False):
+                 const = False, require_state_variable=True):
         self.traversal = traversal
         self.traversal_copy = traversal.copy()
         # self.set_execute_function()
@@ -274,7 +275,8 @@ class STRidge(object):
         self.w_sym = []
         self.default_terms = [build_tree_new(dt) for dt in default_terms]
         self.split_forest()
-        self.regulation = Regulations(max_depth=max_depth, spatial_error = spatial_error) 
+        self.regulation = Regulations(max_depth=max_depth, spatial_error=spatial_error,
+                                      require_state_variable=require_state_variable)
         self.omit_terms = []
         self.noise_level = noise_level
         self.add_const = const
@@ -518,6 +520,11 @@ class STRidge(object):
         return results_left
 
     def coef_calculate(self,rhs, lhs):
+        # Undefined candidate terms must be rejected before LAPACK: some SVD
+        # implementations can stall on NaN/Inf instead of raising an exception.
+        # Keep the full observation domain; do not fit a candidate-specific mask.
+        if not np.isfinite(rhs).all() or not np.isfinite(lhs).all():
+            return 0, [0], True, "nonfinite_str", "nonfinite_str", None
         # from sklearn.linear_model import LinearRegression
         # lr = LinearRegression(fit_intercept=False).fit(rhs,lhs)
 

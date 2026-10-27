@@ -18,7 +18,7 @@ import build_result_tables_20261016 as old
 ROOT = Path(__file__).resolve().parents[1]
 NEW = ROOT / 'results/analysis/pde_extension_20261017'
 OUT = ROOT / 'results/analysis/combined_results_20261017'
-DOC = ROOT / 'docs/benchmark_results_combined_20261017.md'
+DOC = OUT / 'report.md'
 METHODS = ('pdefind', 'pysindy', 'weakform', 'dlga', 'deepmod')
 DATASETS = ('burgers', 'burgers_sine', 'kdv', 'chafee-infante', 'allen_cahn',
             'convection_diffusion', 'fisher', 'fisher_linear', 'PDE_divide', 'PDE_compound')
@@ -308,7 +308,7 @@ def write_html(records, summary):
 body{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;background:#f5f7fa;color:#203047;margin:0}main{max-width:1500px;margin:auto;padding:24px}h1{font-size:26px}a{color:#17639c}.tools{display:flex;flex-wrap:wrap;gap:12px;background:white;padding:16px;position:sticky;top:0;border:1px solid #d6e0e8}select,input{font:inherit;padding:5px}table{border-collapse:collapse;width:100%;background:white}th,td{padding:8px 12px;border-bottom:1px solid #dce3ec;text-align:right;white-space:nowrap}th{background:#e8eef5}th:first-child,td:first-child{text-align:left}.wrap{overflow:auto}tr:hover{background:#edf4fb}.note{color:#526477}#counts{font-weight:600}</style>
 <main><h1>综合实验结果 · 2026-10-17</h1>
 <p>旧快照 2556 条终态 + 新 PDE 250 条终态，共 2806 条；新 PDE 全部成功且残差有限。批次保留，旧快照未见终态 3159 个。</p>
-<p><a href="../../../docs/benchmark_results_combined_20261017.md">完整 Markdown 报告</a> · <a href="dataset_metrics.csv">完整指标 CSV</a> · <a href="nrmse_matrix.csv">NRMSE 宽表</a> · <a href="summary.json">校验信息</a></p>
+<p><a href="report.md">完整 Markdown 报告</a> · <a href="dataset_metrics.csv">完整指标 CSV</a> · <a href="nrmse_matrix.csv">NRMSE 宽表</a> · <a href="summary.json">校验信息</a></p>
 <p class="note">同名 NRMSE：SR 为预测误差、ODE 为 RHS 导数误差、PDE 为方程残差；不跨任务或批次平均。恢复列显示“成功数/可评估数”。认证参考项恢复仅计 recovery_eligible=true。ODE 系统与 RHS 是同一批记录的两种视图，请勿重复计数。</p>
 <div class="tools"><label>批次 <select id="cohort"><option value="">全部</option><option value="historical_20261016">旧快照</option><option value="pde_extension_20261017">新 PDE 扩展</option></select></label>
 <label>任务 <select id="task"><option value="">全部</option><option>sr</option><option>ode</option><option>pde</option></select></label>

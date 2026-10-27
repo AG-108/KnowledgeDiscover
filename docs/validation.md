@@ -1,9 +1,86 @@
-# A1–A6 工程验收
+# 工程验收记录
 
-> 2026-10-20 清理说明：`results/validation/`、`results/calibration/` 等证据目录已于 2026-10-20 删除，下文 `results/...` 与 `.local/...` 路径只作历史记录，本地已不存在；范围见[工程记录](#工程记录)。
+> 本页是注明日期的工程验收，不是最新队列状态。10月20日清理曾删除部分旧证据；后来新增的calibration证据仍在。缺失历史路径按事实标注，不能把旧通过数称为本次复跑。最新准备见[开发准备](benchmark_preparation.md)。
 
-更新：2026-10-12。已完成可验证工程实现；来源不足项见 [待解决问题](deferred_source_issues.md)。
+以下工程验收按各项所列日期解释；来源不足项见 [待解决问题](data.md#source-issues)。
 四方法主队列已获用户授权；代码与独立精度校准结果不作为主实验性能排名。
+
+## dataset整理（2026-10-27）
+
+按用户要求，先从五个方法仓库中提取数据并删除旧实现，再统一数据目录。现在
+`kd/dataset/`根目录只有维护中的Python加载模块、README和`data/`；内置小数据仍直接
+放在`data/`，外部数据按13个来源目录分组，见[架构说明](../kd/dataset/README.md)。
+删除242个旧代码、控制策略/TF权重、安装文件、图片、notebook、EqGPT示例输出和缓存；
+迁移381个文件并移除空目录，没有旧仓库备份或兼容软链接。文件数664→425，
+583,514,252→561,776,693 bytes，净减21,737,559 bytes（20.73 MiB）。
+
+保留全部观测、未注册变体、训练定义、许可证和来源说明。396个保留文件逐字节不变
+（374个迁移文件及22个内置文件，包含包标记和数据解释资源）；另7份来源README更新
+路径。新增目录入口、FDE和pyqg说明。FDE压缩包及原提取清单未改写；后者改名为
+`data/fde/extraction_manifest.json`，内部旧路径按历史提取记录解释。
+
+**实现范围。** `_base.py`的落球、橡胶、CYT、solid、VGS入口，`_catalog.py`的TLC/WDwake，
+`_advanced.py`/`_domain.py`/`_fractional.py`的数据路径，`_green.py`/`_closure.py`/
+`_file_sr.py`的加载前缀，以及`_metadata.py`、`_provenance.py`、`_overlap.py`的来源引用
+同步到新目录。Green MAT和pyqg NetCDF分目录；EqGPT手册放到`handbook/`。三个模型包
+只改说明文字。`run_benchmark._load_instances`、两个示例及`export_dataset_inventory.instance_manifest`
+同步WaveBreaking路径；`export_asset_manifest._origin/_role`识别新来源目录。
+测试夹具/外部数据标记和`.gitignore`/`pyproject.toml`路径同步，不改变数据处理、拆分或评分公式。
+
+**证据与实际检查。** [删除清单](../results/dataset_cleanup_20261027/manifest.json)保存原路径、
+大小、SHA256和处理理由；[迁移清单](../results/dataset_cleanup_20261027/layout.json)记录新旧路径。
+迁移前投影和迁移后库存的路径/哈希绑定完全一致：395个目录名加36个辅助记录，合计431条，
+引用362个来源文件，没有新增缺失。原模型包中的EqGPT手册和词表哈希也不变。
+[最终核验](../results/dataset_cleanup_20261027/final_verification.json)可用以下命令复核：
+
+```powershell
+$datasetPython = 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe'
+& $datasetPython -X utf8 -B results/dataset_cleanup_20261027/verify_layout.py
+& $datasetPython -X utf8 -B -m pytest `
+  tests/test_dataset_loader.py tests/test_dataset_asset_identity.py `
+  tests/test_domain_protocols.py tests/test_dataset_integration.py `
+  tests/test_fde_response.py tests/test_fde_pde.py `
+  tests/test_green_closure_protocols.py::test_real_green_asset_layout_and_variant_split `
+  tests/test_green_closure_protocols.py::test_real_pyqg_layout_and_leakage_and_balanced_sampling `
+  tests/test_green_closure_protocols.py::test_all_25_official_file_candidates `
+  tests/test_green_closure_protocols.py::test_public_star_import_no_external_io_or_model_load `
+  tests/test_green_closure_protocols.py::test_training_exposure_annotations_do_not_claim_checkpoint_overlap `
+  --require-external-data -q -rs -p no:cacheprovider `
+  -k 'not test_ordinary_sga_scores_weighted_export_and_never_display'
+```
+
+Windows / Python3.10.21：首次清理后测试为**205 passed、2 failed**；目录迁移并增加FDE
+检查后为**246 passed、2 deselected，78.10秒**，没有缺数据跳过。两轮均有14项第三方弃用警告。
+失败的两个SGA用例使用手写Model替身，缺少当前runner读取的`division_mode`，与外部数据
+读取无关；此次没有修改该方法或伪装全套测试通过。后续需要同步替身与SGA结果接口。
+两轮[原始日志](../results/dataset_cleanup_20261027/pytest.log)及
+[迁移后日志](../results/dataset_cleanup_20261027/layout_pytest.log)均保留。
+Python语法和TOML解析通过；本次文件范围的`git diff --check`通过。全树检查另外发现
+既有`kd/model/discover/stridge.py`未提交改动中的尾随空格，本次不清理无关代码。
+另核对164个本地Markdown链接/锚点，零失效；381个外部迁移文件仍被Git忽略，22个
+内置文件不被忽略。临时准备脚本、重复XML和中间差分已删除，只留清单、复核入口与原始测试日志。
+
+**科学影响与边界。** 这是`data-subsets-v2`目录迁移，`domain-v5`等科学协议不变，公开
+数据集名与API保持。`root=`仍指替代的`kd/dataset`根，内部需采用`data/...`新布局。
+路径/来源元数据和源码指纹会变化，新开发运行须新建输出身份；旧终态、原始失败、历史
+审计清单及服务器冻结源码不回写。本次没有启动正式实验、重新核验服务器、运行完整
+benchmark或全套测试。数据存在、哈希一致和加载测试通过，不证明来源认证、无污染或
+算法科学有效；各数据现有边界/单位/噪声解释和未注册状态保持。
+
+## 文档整理（2026-10-26）
+
+按用户要求删除过时正文并整合有效内容：docs从69个文件减至19个，25份旧文档被吸收后删除；
+29份仍用于核验或报告生成的审计/结果材料移到results。没有另建旧文档归档，临时备份在核验后删除。
+当前入口为[文档索引](README.md)；开发状态、协议、数据、方法、指标各自只保留主题入口。
+论文提案与大纲合并，独立研究方向保留五个待验证方案及依据，删除已被筛选结果取代的发散草稿。
+
+实际检查：`.local/audit_docs_cleanup_20261026.py`核对145个本地链接/锚点、迁移哈希、
+两份结果表的数值行及XMind哈希；`.local/verify_docs_report_paths_20261026.py`核对三个
+报告脚本的AST差异仅为输出/导航路径并实际导入解析路径；相关`git diff --check`通过。
+未运行模型拟合、全量测试或Sphinx构建，原实验终态、失败、配置和数值评分未改变。
+报告脚本的路径改动会改变开发树源码指纹，不能回灌旧冻结服务器source。
+完整清理清单和检查结果在[本地核验记录](../.local/docs_cleanup_20261026T154225Z/audit.json)。
+本次整理提高资料一致性，不为历史科学结论增加新的实验支持。
 
 ## 替换容器接续（2026-10-12）
 
@@ -65,7 +142,7 @@
 `configs/benchmark/fde_pde.json` 包含全部 13 个 PDE 方法，共 39 cases；
 `fde_all_methods.json` 合并原 50 个响应拟合 cases，共 89 cases。
 科学任务为整数阶 PDE 残差诊断，分数阶算子和恢复仍待来源认证。
-详细协议、导出和运行方式见 [FDE 说明](fde_dataset.md#全部-pde-方法覆盖)。
+详细协议、导出和运行方式见 [FDE 说明](data.md#fde)。
 
 - 最终相关回归 362 passed、0 failed、0 skipped，149.46 秒；启用
   `--require-external-data`，覆盖响应/PDE 接口、真实资产、划分隔离、原生稀疏/弱形式/SGA 拟合、
@@ -93,7 +170,7 @@
 按用户选择接入观测响应拟合，科学任务为 `fractional_equation_response`，数值调度
 为 `sr`，使用 `fde-response-v1` / 指标 2.3。5 个记录可直接运行；另 2 个 DAT 条目
 需要显式坐标及其来源，缺省保留 `source_blocked` 目标。重复资产不新增独立拟合。
-接口、划分与运行方式见 [FDE 说明](fde_dataset.md)。
+接口、划分与运行方式见 [FDE 说明](data.md#fde)。
 
 - 相关回归 281 passed、0 failed，124.18 秒；开启 `--require-external-data`。
   覆盖 FDE、统一加载、既有 benchmark、domain 协议、Green/closure 与冻结报告；
@@ -211,7 +288,7 @@ slots-v3 只重新绑定本容器实际 CPU 编号与 GPU UUID，参数、时间
 修复了 SISSO++ v1.2.6 的固定零截距预测偏移，输出公式代入实际系数并与原生特征预测一致。
 原生检查覆盖线性、平方、双描述符 full 配置、SR/ODE worker 和 fit 硬超时。
 完整回归也修复了依赖 Windows 进程启动耗时的 LLM-SR 超时夹具、Linux 僵尸回收竞态及
-过期的公共 SINDy 配置/矩阵数量断言。新增方法的范围、预算及限制见 [SISSO](sisso.md)。
+过期的公共 SINDy 配置/矩阵数量断言。新增方法的范围、预算及限制见 [SISSO](methods.md#sisso)。
 本轮未启动正式全量实验，也没有验收真实 vLLM 服务或完整公平资源部署协议。
 
 ## 已验收能力
@@ -277,7 +354,7 @@ python -m pytest --require-external-data -q
 python run_benchmark.py --config configs/benchmark/a3_a4_smoke.json
 python run_benchmark.py --config configs/benchmark/a5_a6_smoke.json
 python scripts/export_dataset_inventory.py --expand-instances --sha256 --output-dir results/inventory
-python scripts/export_asset_manifest.py --expected-manifest docs/asset_manifest.json --output-dir results/assets
+python scripts/export_asset_manifest.py --expected-manifest results/dataset_audit_20261024/asset_manifest.json --output-dir results/assets
 ```
 
 `export_asset_manifest.py` 不下载数据，只生成哈希、来源、映射和缺失状态。
@@ -374,6 +451,62 @@ Linux/真实 CUDA/vLLM 部署和服务器端 HTTP 断连取消生成仍待验证
 本地工程验收不解除来源、正式预算、语法与矩阵冻结条件。
 
 ## 工程记录
+
+### 配置与表达式接口精简（2026-10-21）
+
+按用户要求限制测试规模，不新增测试文件、临时脚本、JUnit、smoke 结果目录或缓存。
+现有回归测试保留。此次仅修改以下生产实现：
+
+- `run_benchmark.py`：用共享字段和三个方法的预算字段集合派生 `RUN_KEYS`；
+  `build_experiments` 在覆盖解析完毕后裁剪新 case 的 `run_params`。
+  配置输入与覆盖优先级、实际使用的值不变，历史 case 不重新规范化。
+- `kd/evaluation/expression.py`：从 runner 原样移入表达式解析、规范化与结构恢复评分的
+  8 个函数及常量。runner 继续导出 `expression_sympy`、`expression_metrics`，已有调用入口可用。
+- `kd/evaluation/{equation,ode_rollout,reference}.py`：直接使用共享表达式模块。
+  runner 从 4,278 行减为 3,936 行，主要是函数迁移，不是删除对应科学能力。
+  `kd` 内反向导入 runner 从 7 个文件/10 处减为 6 个文件/8 处；本次没有继续拆分调度或报告。
+
+**实际验证。** Windows / `kd-all-baselines-py310-20260929` / Python 3.10.21。
+一次内存差分程序以 `git show 01b247d:run_benchmark.py` 对应的旧实现作比较，
+检查 smoke/full × 默认/显式覆盖四组，每组 3,791 个 case，共 **15,164 对**。
+除了按预期裁剪的 `run_params` 和重新计算的名称，其余 case 字段完全相同；
+保留的预算值全部相同；四组生成的参考对照 case 完全相同。
+此全目录规划包含 opt-in 数据集，不能当作正式实验矩阵或训练次数。
+
+在精简后的 full 规划中，仅改变 `spr_pinn_epochs`，只改变 **39 个 SPR case** 的名称
+和方法配置 hash，其他 **3,752 个 case** 保持不变。迁移的 8 个函数 AST 完全一致，
+解析常量与指标版本一致。上述程序通过 stdin 执行，没有留下临时测试文件。
+程序首次读取新模块时因 Windows 默认 GBK 编码退出；显式指定 UTF-8 后完成。
+
+下面的现有用例只运行一次：**10 passed，14 个第三方弃用警告，6.20 秒**。
+覆盖配置选择、表达式与系数语义、普通 PDE 切分/rollout、SPR 预算传递、ODE 轨迹切分、
+弱形式 PDE 和方程导数支撑边界。命令：
+
+```powershell
+$simplifyPython = 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe'
+& $simplifyPython -B -m pytest -q -p no:cacheprovider `
+  tests/test_run_benchmark.py::test_selection_pairing_and_config_identity `
+  tests/test_run_benchmark.py::test_repository_has_one_config_per_baseline `
+  tests/test_run_benchmark.py::test_regression_metrics_and_exact_symbolic_recovery `
+  tests/test_run_benchmark.py::test_sr_recovery_separates_structure_from_coefficients `
+  tests/test_run_benchmark.py::test_physo_legacy_pretty_expression_parsing `
+  tests/test_run_benchmark.py::test_pde_temporal_holdout_residual_structure_and_rollout `
+  tests/test_run_benchmark.py::test_spr_external_data_never_load_builtin_field `
+  tests/test_benchmark_v2_integration.py::test_generated_ode_provenance_and_disjoint_trajectories_survive_runner_bridge `
+  tests/test_benchmark_v2_integration.py::test_wsindy_uses_temporal_holdout_and_validated_common_solver `
+  tests/test_equation_protocols.py::test_temporal_split_precedes_derivatives_and_truth_changes
+```
+
+尝试 `python -B -m ruff check --no-cache` 时，测试环境和默认 Python 均未安装 Ruff，
+未新增安装或声称 lint 通过。完成了 AST 核对与 `git diff --check`。
+没有运行完整 benchmark、全套测试、服务器验证或性能测量。
+
+**科学解释。** 本次保持算法、预算值、切分及评分计算不变；配置差分和少量回归支持这一
+有限结论，不等同于所有原生算法重新验证。新 case 名称、方法配置 hash 和源码指纹发生
+变化，新运行使用新输出目录；旧终态与冻结身份保持原样。完整运行身份仍覆盖整个源码与
+矩阵，本次没有缩小指纹范围，也没有改变报告刷新频率。
+
+### 此前工程记录
 
 `results/validation/`、`results/calibration/` 下的证据目录已于 2026-10-20 删除。本文及其他文档提到的 commit `718588b` 是本地归档标签 `archive/pre-publish-20261020` 中的中间提交，未推送到 GitHub；已删除的原始文档只在本地可取回。
 

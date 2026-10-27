@@ -6,6 +6,8 @@ import json
 
 import numpy as np
 
+from kd.evaluation.expression import expression_metrics
+
 PROTOCOL = "reference-v1"
 
 
@@ -45,7 +47,7 @@ def metadata(case):
 
 
 def run(dataset, problem, case):
-    from run_benchmark import _score_regression, expression_metrics, run_pde
+    from run_benchmark import _score_regression, run_pde
 
     result = metadata(case)
     adapter = case.get("reference_adapter", "standard")

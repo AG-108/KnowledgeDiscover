@@ -47,14 +47,14 @@ EVOLUTION_SPECS = {
         "reference": None,
     },
     "burgers2d": {
-        "path": "EqGPT/data/Burgers_2D/Burgers2D.mat",
+        "path": "data/eqgpt/Burgers_2D/Burgers2D.mat",
         "axes": "tyx",
         "value": "u",
         "order": 1,
         "reference": "-u*u_x-u*u_y+0.01*(u_xx+u_yy)",
     },
     "wave": {
-        "path": "EqGPT/data/Wave_equation/wave.mat",
+        "path": "data/eqgpt/Wave_equation/wave.mat",
         "axes": "xt",
         "value": "u",
         "order": 2,
@@ -66,10 +66,10 @@ EVOLUTION_SPECS = {
         "value": "usol",
         "order": 2,
         "reference": "0.5*u_xx-5*u",
-        "aliases": ["EqGPT/data/KG_equation/KG_Exp.mat"],
+        "aliases": ["data/eqgpt/KG_equation/KG_Exp.mat"],
     },
     "implicit_mixed": {
-        "path": "EqGPT/data/Eq_6_2_12/data_Eq_6_2_12.csv",
+        "path": "data/eqgpt/Eq_6_2_12/data_Eq_6_2_12.csv",
         "order": 1,
         "reference": "0.1*u_xt+u_t+0.1*u_x",
     },
@@ -89,24 +89,24 @@ TLC_STEADY_FILES = {
 STEADY_SPECS = {
     **{
         name: {
-            "path": "TLC/" + path,
+            "path": "data/tlc/" + path,
             "geometry_status": "source_blocked",
             "reason": "Valid-domain mask, holes and interface labels are not supplied",
         }
         for name, path in TLC_STEADY_FILES.items()
     },
     "laplace_disk": {
-        "path": "EqGPT/data/Possion_equation/Possion_x_y.xlsx",
+        "path": "data/eqgpt/Possion_equation/Possion_x_y.xlsx",
         "reference": "u_xx+u_yy",
         "geometry_status": "polar_observation_domain",
     },
     "laplace_smile": {
-        "path": "EqGPT/data/Laplacian_smile/Laplacian_smile.xlsx",
+        "path": "data/eqgpt/Laplacian_smile/Laplacian_smile.xlsx",
         "geometry_status": "source_blocked",
         "reason": "Validity of exterior zero/string samples and smile mask is unknown",
     },
     "poisson_eitech": {
-        "path": "EqGPT/data/Laplacian_EITech/Laplacian_EITech.xlsx",
+        "path": "data/eqgpt/Laplacian_EITech/Laplacian_EITech.xlsx",
         "geometry_status": "source_blocked",
         "reason": "EITech mask and exterior sample semantics are unknown; +1 is source-declared",
     },

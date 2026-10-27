@@ -2192,7 +2192,7 @@ def load_ball_drop_dataset(
 ) -> "ODEDataset":
     """
     Load the falling-ball ODE discovery dataset from
-    `discovery-of-physics-from-data/data/Ball_drops_data.xls` (+ `balls.txt`).
+    `data/ball_drop/Ball_drops_data.xls` (+ `balls.txt`).
 
     Each (ball, drop) pair becomes one trajectory with state variables
     ["h", "v"] (height in m, velocity in m/s), optionally paired with static
@@ -2202,7 +2202,7 @@ def load_ball_drop_dataset(
     Resource: de Silva et al., "Discovery of Physics From Data: Universal Laws
     and Discrepancies", Frontiers in Artificial Intelligence (2020).
     """
-    base_dir = Path(__file__).resolve().parent / "discovery-of-physics-from-data" / "data"
+    base_dir = Path(__file__).resolve().parent / "data/ball_drop"
     xls_path = base_dir / "Ball_drops_data.xls"
     balls_txt_path = base_dir / "balls.txt"
 
@@ -2275,7 +2275,7 @@ _RUBBER_FILENAME_RE = re.compile(r"^C(?P<compound>\d+)_(?P<temperature>\d+)\.xls
 def load_rubber_dataset(split: str = "train") -> "TabularRegressionDataset":
     """
     Load the filled-rubber constitutive-model regression dataset from
-    `Discovery_of_soild_consititutive/data/data_rubber/{train,test}/*.xlsx`.
+    `data/solid/data_rubber/{train,test}/*.xlsx`.
 
     Each file `C{compound}_{temperature}.xlsx` has columns "nominal
     strain"/"nominal stress" for one (compound, temperature) condition.
@@ -2293,8 +2293,7 @@ def load_rubber_dataset(split: str = "train") -> "TabularRegressionDataset":
 
     data_dir = (
         Path(__file__).resolve().parent
-        / "Discovery_of_soild_consititutive"
-        / "data"
+        / "data/solid"
         / "data_rubber"
         / split
     )
@@ -2436,7 +2435,7 @@ def _parse_fortran_float(tok: str) -> float:
 
 def _resolve_cyt_case_dir(case: str) -> Path:
     case_dir_name = _CYT_CASE_ALIASES.get(case, case)
-    case_dir = Path(__file__).resolve().parent / "CYT" / case_dir_name
+    case_dir = Path(__file__).resolve().parent / "data/cyt" / case_dir_name
     if not case_dir.exists():
         raise FileNotFoundError(
             f"CYT case not found: {case!r} (resolved to {case_dir}). "
@@ -2447,7 +2446,7 @@ def _resolve_cyt_case_dir(case: str) -> Path:
 
 def load_cyt_flowfeature_raw(case: str) -> Dict[str, np.ndarray]:
     """
-    Parse `Output/FlowFeature.dat` for a CYT RANS-turbulence CFD case into a
+    Parse `FlowFeature.dat` for a CYT RANS-turbulence CFD case into a
     dict of {column_name: (N,) ndarray}, one entry per mesh cell.
 
     Each record in the file is a Fortran free-format write split across two
@@ -2458,7 +2457,7 @@ def load_cyt_flowfeature_raw(case: str) -> Dict[str, np.ndarray]:
     "FlatPlate_lk0.215andPplus") or a short alias ("flatplate", "naca0012").
     """
     case_dir = _resolve_cyt_case_dir(case)
-    file_path = case_dir / "Output" / "FlowFeature.dat"
+    file_path = case_dir / "FlowFeature.dat"
     if not file_path.exists():
         raise FileNotFoundError(f"FlowFeature.dat not found: {file_path}")
 
@@ -2574,7 +2573,7 @@ def load_cyt_dataset(
 # Solid-constitutive strain-rate / hardening regression datasets
 # -------------------------
 
-_SOLID_DATA_DIR = Path(__file__).resolve().parent / "Discovery_of_soild_consititutive" / "data"
+_SOLID_DATA_DIR = Path(__file__).resolve().parent / "data/solid"
 
 # Fortran/Excel-authoring quirk: a strain-rate filename suffix like "1-e4"
 # (instead of the standard "1e-4") appears once in data_strain_stress; repair it.
@@ -2594,7 +2593,7 @@ def _parse_strain_rate_token(tok: str) -> float:
 def load_solid_dif_dataset() -> "TabularRegressionDataset":
     """
     Load the Dynamic-Increase-Factor (DIF) vs strain-rate dataset from
-    `Discovery_of_soild_consititutive/data/data_DIF/*.xlsx` (63 files, one
+    `data/solid/data_DIF/*.xlsx` (63 files, one
     material/loading-condition curve each, columns "strain rate"/"DIF",
     compiled from 18 published studies).
 
@@ -2656,7 +2655,7 @@ def load_solid_dif_dataset() -> "TabularRegressionDataset":
 def load_solid_strain_stress_dataset() -> "TabularRegressionDataset":
     """
     Load the strain-hardening dataset from
-    `Discovery_of_soild_consititutive/data/data_strain_stress/*.xlsx` (64
+    `data/solid/data_strain_stress/*.xlsx` (64
     files, columns "true plastic strain"/"true plastic stress"; the strain
     rate for each file's curve is encoded in its filename, e.g.
     "Chen_2017_4.8.xlsx" -> 4.8/s, "Gao(22MnB5)_2020_1-e4.xlsx" -> 1e-4/s).
@@ -2721,7 +2720,7 @@ def load_solid_strain_stress_dataset() -> "TabularRegressionDataset":
 def load_solid_hardening_dataset() -> "TabularRegressionDataset":
     """
     Load the pre-combined strain-hardening + strain-rate-effect dataset from
-    `Discovery_of_soild_consititutive/data/saved_data_hardening_strain_rate/*.pkl`
+    `data/solid/saved_data_hardening_strain_rate/*.pkl`
     (10 materials). Each pickle is a dict of parallel lists
     {"strain": [...], "stress": [...], "strain_rate": [...], "DIF": [...]},
     one entry per (material, rate) curve, with DIF already matched from the
@@ -2805,7 +2804,7 @@ def load_solid_hardening_dataset() -> "TabularRegressionDataset":
 # Viscous gravity current (VGS) proppant-transport PDE dataset
 # -------------------------
 
-_VGS_ROOT = Path(__file__).resolve().parent / "ViscousGravityCurrent" / "data"
+_VGS_ROOT = Path(__file__).resolve().parent / "data/vgs"
 
 _VGS_NX = 500
 _VGS_DX = 2e-2
@@ -2843,7 +2842,7 @@ _VGS_DEFAULT_WINDOW = {"I": "0-100", "II": "0-1000"}
 def load_vgs_dataset(case: str = "I", window: Optional[str] = None) -> "GridPDEDataset":
     """
     Load a viscous-gravity-current / proppant-transport PDE discovery
-    dataset from `ViscousGravityCurrent/data/`.
+    dataset from `data/vgs/`.
 
     The raw data is the free-surface height h(x, t) of a spreading
     two-phase (proppant-laden slurry vs ambient fluid) gravity current,

@@ -8,7 +8,7 @@ reward, which is what matters when only the single best expression is kept.
 
 This is a TensorFlow 1.x -> PyTorch port of the original DSO release; see
 kd/model/dso/ for the ported package and kd/model/kd_dso.py for the wrapper
-(the original repo is vendored at kd/dataset/DeepSymbolicOptimization/).
+(the optional upstream data subset is stored at kd/dataset/data/dso/).
 
 Two runs below:
 

@@ -9,6 +9,7 @@ from kd.dataset._base import GridPDEDataset
 from kd.dataset._derivatives import default_stencil, namespace
 from kd.dataset._domain import spatial_blocks
 from kd.dataset._equations import SteadyPDEDataset, equation_spec, state_fields, targets
+from kd.evaluation.expression import expression_sympy
 from kd.evaluation.fractional import is_pde_diagnostic, method_view, temporal_views
 from kd.model.kd_equation import (
     SparseEquationModel,
@@ -211,7 +212,6 @@ def run(dataset, problem, case):
     if case["model"] == "reference":
         from kd.evaluation.ode_rollout import numeric_expression
         from kd.evaluation.reference import abstain
-        from run_benchmark import expression_sympy
 
         reference = getattr(dataset, "protocol_metadata", {}).get("source_reference")
         if isinstance(reference, dict):

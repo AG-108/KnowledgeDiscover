@@ -189,7 +189,7 @@ def test_real_dso_search_development_and_ordinary_task_isolation():
     assert np.isfinite(ordinary.predict(X)).all()
 
 
-@pytest.mark.external_data("kd/dataset/Discover_Green_function/dso/task/pde/data/*.mat")
+@pytest.mark.external_data("kd/dataset/data/green/*.mat")
 @pytest.mark.parametrize("name", list(GREEN_SPECS))
 def test_real_green_asset_layout_and_variant_split(name):
     d = load_green(name)
@@ -255,7 +255,7 @@ def test_real_pyqg_layout_and_leakage_and_balanced_sampling():
         assert sample["train_sample_weight"] * len(a["X_train"]) == pytest.approx(1.0)
 
 
-@pytest.mark.external_data("kd/dataset/DeepSymbolicOptimization/dso/dso/task/regression/data/*.csv")
+@pytest.mark.external_data("kd/dataset/data/dso/*.csv")
 @pytest.mark.parametrize("label", FILE_SR_NAMES)
 def test_all_25_official_file_candidates(label):
     d = load_file_sr("dso_file_" + label)

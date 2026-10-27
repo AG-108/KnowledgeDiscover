@@ -102,7 +102,7 @@ def spatial_blocks(points, depth=4):
 def constitutive_instance_specs(name):
     """Stable source-based instance identities, available before loading rows."""
     subdir, pattern = SOLID_SUBDIRS[name]
-    directory = ROOT / "Discovery_of_soild_consititutive/data" / subdir
+    directory = ROOT / "data/solid" / subdir
     files = sorted(directory.glob(pattern))
     if not files:
         raise FileNotFoundError(f"No constitutive data matching {directory / pattern}")
@@ -168,7 +168,7 @@ def load_constitutive_instances(name, *, instances=None):
         curve_ids = [
             (f"{spec['source_asset_ids'][0]}#curve:{curve.rsplit('_curve', 1)[1]}"
              if name == "solid_hardening" else
-             f"Discovery_of_soild_consititutive/data/{SOLID_SUBDIRS[name][0]}/{curve}.xlsx#observations")
+             f"data/solid/{SOLID_SUBDIRS[name][0]}/{curve}.xlsx#observations")
             for curve in source_curves
         ]
         dataset.protocol_metadata = {
@@ -185,10 +185,10 @@ FIELD_SPECS = {
              "layout": "xt", "rhs": None, "family": "heat"},
     "burgers_sine": {"path": "data/burgers.mat", "keys": ("x", "t", "usol"),
                      "layout": "xt", "rhs": "-u*u_x + 0.1*u_xx", "family": "burgers"},
-    "allen_cahn": {"path": "EqGPT/data/Allen_Cahn/Allen_Cahn.mat",
+    "allen_cahn": {"path": "data/eqgpt/Allen_Cahn/Allen_Cahn.mat",
                    "keys": ("x", "t", "usol"), "layout": "xt",
                    "rhs": "0.003*u_xx + u - u**3", "family": "allen_cahn"},
-    "convection_diffusion": {"path": "EqGPT/data/Convection_diffusion_equation/data.mat",
+    "convection_diffusion": {"path": "data/eqgpt/Convection_diffusion_equation/data.mat",
                              "keys": ("x", "t", "u"), "layout": "tx",
                              "rhs": "-u_x + 0.25*u_xx", "family": "convection_diffusion"},
 }

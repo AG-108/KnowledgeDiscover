@@ -200,7 +200,7 @@ if exp_name == "sc_rubber":
     print("\nEvaluation:")
     print(best_program.evaluate)
 elif exp_name == "wave_breaking":
-    file_path = os.path.join(project_root, "kd/dataset/WaveBreaking.pkl")
+    file_path = os.path.join(project_root, "kd/dataset/data/wave_breaking/WaveBreaking.pkl")
 
     print("PKL path:", file_path)
     print("exists:", os.path.exists(file_path))

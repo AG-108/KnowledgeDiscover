@@ -1,6 +1,6 @@
 # Benchmark metric protocol
 
-当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](deferred_source_issues.md)。本地开发树数据协议 `domain-v5`；服务器冻结实验仍为 `domain-v4`，两者不混用。新增轨指标 2.3；本地修复范围见[数据接入修复](data.md#domain-v5-接入修复2026-10-11)。
+当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](data.md#source-issues)。本地开发树数据协议 `domain-v5`；服务器冻结实验仍为 `domain-v4`，两者不混用。新增轨指标 2.3；本地修复范围见[数据接入修复](data.md#domain-v5-接入修复2026-10-11)。
 
 Raw per-target records are written to `benchmark_summary.json/csv`; method/task aggregates
 are written to `benchmark_aggregate.json/csv`. Original adapter records declare
@@ -44,6 +44,25 @@ absolute L2 fallback when the reference coefficient norm is zero. Protocol 2.1 r
 old strict SymPy equality as `algebraic_exact_recovery`; protocol 2.0 `exact_recovery`
 records should therefore be interpreted as the legacy strict algebraic diagnostic, not
 pooled with protocol 2.1 structural recovery.
+
+The local implementation as of 2026-10-25 independently versions SR/ODE
+coefficient error as `coefficient_error_metric_version="2.0"`. It first retains
+the original strict structural test (`structural_recovery_metric_version="1.0"`),
+then makes each polynomial denominator base of a negative integer power monic,
+using lexical symbol order and compensating its numeric scale outside the power.
+This removes arbitrary common numerator/denominator sign and scaling before
+coefficient alignment. It does not cancel factors, combine fractions, delete tiny
+terms, normalize nonpolynomial denominators, or certify expression domains.
+The normalization is a declared parameter convention, not a unit-invariant
+physical distance. The relative L2 formula and structural eligibility are unchanged.
+
+`expression_metrics(..., coefficient_metric_version="1.0")` retains the legacy
+comparison. Method/task aggregates separate coefficient v2, v1, and unlabelled
+`legacy/unknown` records. Historical scores and frozen sources are not rewritten.
+Any additional coefficient analysis must use one declared version; the default
+paired/seed-family reports do not include coefficient error. The v2 analytic counterexamples and 107 server Python3.10 integration tests passed
+on 25 October in a separate snapshot; see [the evidence and limits](benchmark_preparation.md#scoring).
+PDE coefficient scoring is unchanged by this SR/ODE sub-version.
 
 For PDE, `pde_support_recovery` means equality of nonzero additive term-support sets; it
 deliberately ignores coefficient error. `term_support_accuracy`, precision, and recall give
@@ -218,6 +237,13 @@ A1/A2 来源、资格、同源观测与协议迁移见 [验收记录](validation
 
 Green primary score: held-out whole-forcing response MSE and RMSE divided by training (U-U_hom) RMS. Per-forcing error, inverse rank/conditioning and coverage are recorded. Reference AST is scoring-only; reference-forward floor uses all-response RMS as a separate diagnostic. Fixed offdiagonal mask abs(x-xi)>1e-12 includes exclusion fraction; forward integration retains the diagonal. No certified kernel recovery.
 
+For the 2026-10-23 development selection, test columns were reserved within each
+split, but all 100 columns in each base dataset were used somewhere across the
+three selection seeds. These retained test labels do not establish globally
+unseen evaluation after multi-seed selection. Independent forcing validation
+requires a separate justified observation source; see the
+[144-job column audit](benchmark_preparation.md#scoring).
+
 FDE responses use metric protocol 2.3 and `fde-response-v1`, numerical task `sr`,
 scientific task `fractional_equation_response`. Targets are observed `u(x,t)` or
 `ex(t)`; no integer or fractional derivatives are estimated. The latest unique
@@ -226,7 +252,7 @@ together. Training caps sample only the earlier block, with raw units retained.
 Scores reuse SR MSE, RMSE, test-standard-deviation NRMSE, R² and finite prediction
 coverage. Reference formulas and fractional orders are unknown, so recovery is
 ineligible. Missing coordinates retain `source_blocked` targets; byte duplicates
-and the rounded tsfade DAT alias add no independent fits. See [FDE](fde_dataset.md).
+and the rounded tsfade DAT alias add no independent fits. See [FDE](data.md#fde).
 
 FDE PDE views use `fde-pde-diagnostic-v1` and the separate scientific task
 `fractional_field_integer_pde_diagnostic`. All 13 PDE adapters are enumerated;
@@ -278,3 +304,83 @@ as zero. Bootstrap resamples whole seeds (2000 samples, 95% percentile interval,
 deterministic manifest-derived RNG); fewer than two evaluable seeds have no CI.
 Status counts and success denominators include missing terminal outputs. All source
 metadata remain unchanged; input hashes accompany standalone PNG/PDF figures.
+
+
+<a id="auxiliary"></a>
+
+## 辅助评估原型及验证边界
+
+Both evaluators are opt-in and not validated for ranking. The plan recommends
+reporting them in an appendix or as future work.
+
+### PDE PIC (PyTorch reference implementation, v3)
+
+Implements the Physics-informed Information Criterion of Xu et al. (2022) as
+`PIC = r_loss * p_loss` (not the legacy additive parsimony score). Enabled only
+through `evaluation.physics_informed_pic`; see `configs/benchmark/pic_runner_example.json`.
+
+Protocol: `prepare_torch_pic_reference` trains one CPU ANN on the temporal training
+block and evaluates it on a rectangular `(x,t)` grid derived only from training
+coordinates. Each candidate starts from an exact clone with the same optimizer,
+collocation grid, seed and epoch budget. Every PINN epoch computes `u_t`, `u_x`,
+`u_xx` by autodiff, refits coefficients by homogeneous TLS, then takes one Adam step
+on `MSE_observation + physics_weight * MSE_PDE`. The reference cache key is SHA-256
+over version, config, training indices and data bytes; cached state is a safe NumPy
+archive. Optional gates (`reference_max_normalized_rmse`,
+`pinn_min_relative_loss_improvement`, `pinn_max_final_loss`) turn inadequate fits
+into explicit failure statuses. Results record `original_coefficients` (submitted),
+`reference_fit_coefficients`, `window_coefficients` and `refitted_coefficients`,
+plus costs and ANN diagnostics. PIC failures never change the baseline's status.
+
+Deviations from the official `PIC_PDE_discovery.py`
+(<https://github.com/woshixuhao/PIC_code>, accessed 2026-09-21): only scalar 1D
+`u_t = Theta c` with terms `1, u, u_x, u_xx, u_xxx, u*u_x, u*u_xx, u*u_xxx, u^2, u^3`;
+`tanh` or sine activations (no rational activation or equation-specific convergence
+procedure); explicit TLS sign convention; windows follow the author's ten
+half-range windows shifted by range/20 but sample one fixed grid; underdetermined
+TLS systems and near-zero mean window coefficients are rejected.
+
+Calibration status: the ranking validation (true structure versus missing/extra-term
+candidates on multimode Burgers and KdV, three seeds, 6/6 true-structure top-1
+threshold) recorded 1/6 to 4/6; the latest 5000-epoch sine run gave 3/6. **PIC does
+not pass and must not determine rankings.** The validation and standalone smoke
+scripts (`scripts/run_pic_ranking_validation.py`, `scripts/run_pic_torch_example.py`)
+and their configs were removed on 2026-10-20 and remain in commit `718588b`; the
+runner path above is the maintained entry point.
+
+### Physical credibility (offline prototype)
+
+Scope (user decision): assess consistency with observed evidence and declared
+physical assumptions on a specified domain. Do not score explanatory value,
+novelty, familiarity or narrative appeal. Passing checks does not prove an equation
+is the governing law.
+
+Each check has a stable identifier, property, source and version; whether it is
+supplied, derived or hypothesized (hypotheses are diagnostic only); applicable
+variables, units, regime, domain and boundary conditions; a candidate-independent
+definition with tolerances and budget; and one of `pass`, `fail`, `unknown`,
+`not_applicable`, `evaluation_error`, with reproducible evidence. Cards are frozen
+before viewing methods or candidates.
+
+Implemented: dimensional homogeneity, fixed-domain real/finite probes, and declared
+sign constraints on `lhs`, `rhs` or `residual`. Missing units (including unknown
+coefficient units) give `unknown`; known contradictions give `fail`; evaluator
+exceptions give `evaluation_error`, never a physical failure. Numeric literals other
+than -1/0/1 have unknown units unless a reviewed card sets
+`numeric_literal_policy="dimensionless"`. Probes are bounded diagnostics, not proofs;
+unsimplified parse trees keep removable singularities such as `x/x` detectable.
+Candidate text is parsed with an AST allowlist.
+
+The optional LLM judge is dependency-injected and offline. It receives a hashed
+payload with the normalized equation, evidence, physical setting, units, assumptions
+and check definitions, but no method identity, ground truth or dataset name;
+responses containing protected fields are rejected. It may not override measured
+evidence.
+
+Not done: expert labels, judge comparison, any composite score. The blank
+annotation-sheet generator (`scripts/generate_physical_credibility_challenges.py`:
+equivalent rewrites, wrong signs, missing/redundant terms, invalid domains) was
+removed on 2026-10-20 and remains in commit `718588b`; generator intent
+is not a label. Validation should compare numeric-only, direct-LLM and
+evidence-assisted judges on expert agreement, violation detection, unsupported
+claims, abstention and sensitivity to order, renaming and equivalent forms.

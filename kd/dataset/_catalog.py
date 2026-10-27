@@ -43,10 +43,10 @@ from ._registry import PDE_REGISTRY
 # is imported lazily inside `_make_pde_registry_loader` below to avoid a circular
 # import (this module is itself imported from `__init__.py`).
 
-_TLC_DIR = Path(__file__).resolve().parent / "TLC"
-_WDWAKE_DIR = Path(__file__).resolve().parent / "WDwake"
+_TLC_DIR = Path(__file__).resolve().parent / "data/tlc"
+_WDWAKE_DIR = Path(__file__).resolve().parent / "data/wdwake"
 
-# name -> path (relative to TLC/) for CSVs that carry a "... @ t=..." time axis,
+# name -> path (relative to data/tlc/) for CSVs that carry a "... @ t=..." time axis,
 # i.e. the ones `load_csv_tlc` can already parse.
 _TLC_TIME_SERIES_FILES: Dict[str, str] = {
     "tlc_burgers1d": "burgers/burgers1d.csv",

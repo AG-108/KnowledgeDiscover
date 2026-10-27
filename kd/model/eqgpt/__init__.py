@@ -5,7 +5,8 @@ reward signals from a sparse-regression fit over surrogate-network
 derivatives.
 
 Adapted from the original EqGPT repository (Apache License 2.0),
-optionally stored locally at `kd/dataset/EqGPT/` in this project:
+whose optional data subset is stored at `kd/dataset/data/eqgpt/` in this project
+(the upstream implementation has been removed from that data directory):
     "PDEGPT: Learning from Math handbooks for Partial Differential
     Equation Discovery" (https://www.nature.com/articles/s41467-025-65114-2)
 

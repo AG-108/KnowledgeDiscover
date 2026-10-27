@@ -36,12 +36,12 @@ def attach(root, cases):
 
 
 @pytest.mark.parametrize("name,paths", [
-    ("fde_pt_fade", ["FDE/data/pt_fade.mat"]),
-    ("fde_pt_fade_pde", ["FDE/data/pt_fade.mat"]),
-    ("dso_file_Custom-1", ["DeepSymbolicOptimization/data/Custom-1.csv",
-                           "DeepSymbolicOptimization/data/Custom-1_test.csv"]),
-    ("green_advection", ["Discover_Green_function/data/advection.mat"]),
-    ("pyqg_subgrid", ["Discover_Green_function/data/run=*.nc"]),
+    ("fde_pt_fade", ["data/fde/pt_fade.mat"]),
+    ("fde_pt_fade_pde", ["data/fde/pt_fade.mat"]),
+    ("dso_file_Custom-1", ["data/dso/Custom-1.csv",
+                           "data/dso/Custom-1_test.csv"]),
+    ("green_advection", ["data/green/advection.mat"]),
+    ("pyqg_subgrid", ["data/pyqg/run=*.nc"]),
 ])
 def test_root_override_hashes_actual_files_and_rejects_tampering(tmp_path, name, paths):
     root, data_root = tmp_path / "checkout", tmp_path / "external"
@@ -106,7 +106,7 @@ def test_absolute_formula_override_without_root_uses_default_grammar(tmp_path):
 def test_distinct_roots_keep_distinct_asset_records_and_bindings(tmp_path):
     root = tmp_path / "checkout"
     root.mkdir()
-    relative = "FDE/data/observed.mat"
+    relative = "data/fde/observed.mat"
     first = write(tmp_path / "first" / relative, b"first observation")
     second = write(tmp_path / "second" / relative, b"second observation")
     cases = [make_case("fde_pt_fade", [relative], {"root": str(path.parent.parent.parent)},
@@ -146,7 +146,7 @@ def test_identical_inputs_can_move_with_separate_runtime_bindings(tmp_path, symb
         case = make_case("Nguyen-1", paths, {"root": str(original_root),
                          "benchmark_source": str(original_root / "custom.csv")}, source="symbolic")
     else:
-        paths = ["FDE/data/observed.mat"]
+        paths = ["data/fde/observed.mat"]
         write(original_root / paths[0])
         case = make_case("fde_pt_fade", paths, {"root": str(original_root)})
     manifest, _ = attach(root, [case])
@@ -168,7 +168,7 @@ def test_identical_inputs_can_move_with_separate_runtime_bindings(tmp_path, symb
 def test_missing_dataset_binding_is_rejected(tmp_path):
     root = tmp_path / "checkout"
     root.mkdir()
-    case = make_case("fde_pt_fade", ["FDE/data/observed.mat"], {"root": str(tmp_path / "missing")})
+    case = make_case("fde_pt_fade", ["data/fde/observed.mat"], {"root": str(tmp_path / "missing")})
     manifest, _ = attach(root, [case])
     public = identity.public_manifest(manifest)
     with pytest.raises(ValueError, match="Missing local asset binding: dataset:root:"):

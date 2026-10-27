@@ -985,6 +985,18 @@ def test_skipped_unsupported_case_is_not_recovery_eligible():
     assert group["exact_recovery_eligible"] == 0
 
 
+def test_aggregate_does_not_pool_coefficient_metric_versions():
+    rows = [dict(model="dso", task="sr", status="ok", coefficient_error=error,
+                 coefficient_error_metric_version=version)
+            for version, error in [(None, 2.0), ("1.0", 2.0), ("2.0", 0.0)]]
+    groups = [group for group in benchmark.aggregate_results(rows) if group["model"] == "dso"]
+    assert len(groups) == 3
+    assert {group["coefficient_error_metric_version"]: group["coefficient_error_mean"]
+            for group in groups} == {"legacy/unknown": 2.0, "1.0": 2.0, "2.0": 0.0}
+    assert "coefficient_error_metric_version" in benchmark.CSV_FIELDS
+    assert "coefficient_error_metric_version" in benchmark.AGGREGATE_FIELDS
+
+
 def test_aggregate_does_not_pool_protocol_versions():
     case = make_case()
     current = {**benchmark._base_row(case), "status": "ok", "exact_recovery": 1}

@@ -285,7 +285,10 @@ class Program(object):
                             max_depth=Program.task.max_depth,
                             cut_ratio=Program.task.cut_ratio,
                             spatial_error=Program.task.spatial_error,
-                            const =Program.task.add_const)    
+                            const=Program.task.add_const,
+                            # Generic SR inputs are not PDE state fields. Keep
+                            # the native PDE requirement for every other task.
+                            require_state_variable=Program.task.task_type != "symbolic_regression")
                     
     def __getstate__(self):
         

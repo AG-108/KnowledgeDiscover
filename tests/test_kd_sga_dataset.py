@@ -68,3 +68,47 @@ def test_fit_dataset_requires_pdedataset():
     model = KD_SGA()
     with pytest.raises(TypeError):
         model.fit_dataset("not-a-dataset", context_cls=DummyContext, solver_cls=DummySolver)
+
+
+def test_protected_division_does_not_change_shared_leaves():
+    from kd.model.sga.sgapde.config import SolverConfig
+
+    denominator = np.array([0., 2.])
+    protected = SolverConfig.divide(np.ones(2), denominator)
+    np.testing.assert_array_equal(denominator, [0., 2.])
+    assert np.isfinite(protected).all()
+    strict = SolverConfig.strict_divide(np.ones(2), denominator)
+    assert np.isinf(strict[0]) and strict[1] == .5
+
+
+def test_sga_zero_library_column_does_not_abort_stridge():
+    from kd.model.sga.sgapde.PDE_find import STRidge
+
+    x = np.linspace(-1, 1, 31)
+    design = np.column_stack([np.zeros_like(x), x])
+    weights = STRidge(design, (2*x)[:, None], 0., 10, .001, normalize=2)
+    assert np.isfinite(weights).all()
+    np.testing.assert_allclose(weights[:, 0], [0., 2.], atol=1e-12)
+
+
+def test_strict_division_mode_reaches_native_solver():
+    model = KD_SGA(division_mode="strict", sga_run=1)
+    model.fit_dataset(load_pde_grid("fisher"), context_cls=DummyContext, solver_cls=DummySolver)
+    assert model.config_.division_mode == "strict"
+
+
+def test_sga_rejects_one_failed_regression_without_aborting_population(monkeypatch):
+    from types import SimpleNamespace
+    from kd.model.sga.sgapde import pde
+
+    values = np.arange(1., 13.).reshape(4, 3)
+    leaf = SimpleNamespace(child_num=0, cache=values.copy(), var=values.copy())
+    equation = SimpleNamespace(elements=[SimpleNamespace(tree=[[leaf]])], W=1)
+    context = SimpleNamespace(u=values, default_terms=np.ones((12, 1)), ut=values,
+                              n=4, m=3, config=SimpleNamespace(aic_ratio=1))
+    def fail_svd(*args, **kwargs):
+        raise np.linalg.LinAlgError("fixture failed candidate")
+    monkeypatch.setattr(pde, "Train", fail_svd)
+    loss, coefficients = pde.evaluate_mse(equation, context)
+    assert loss == np.inf and context.numerical_rejections == 1
+    assert coefficients.shape == (2, 1)

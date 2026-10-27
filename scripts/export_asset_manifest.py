@@ -52,14 +52,15 @@ def _origin(relative):
         repository, revision, upstream_path, sha256 = ASSETS[relative]
         return {"repository": repository, "revision": revision, "path": upstream_path,
                 "status": "upstream_byte_verified", "expected_sha256": sha256}
-    folder = relative.split("/")[0]
-    if folder == "Discovery_of_soild_consititutive":
+    parts = relative.split("/")
+    folder = parts[1] if len(parts) > 2 and parts[0] == "data" else parts[0]
+    if folder in {"solid", "Discovery_of_soild_consititutive"}:
         return {
             "repository": "https://github.com/woshixuhao/Discovery_of_soild_consititutive",
             "revision": "b4af0b5b49a1c1d0392a6504ec12a2c763136957",
             "revision_evidence": "docs/validation.md",
         }
-    if folder == "DeepSymbolicOptimization":
+    if folder in {"dso", "DeepSymbolicOptimization"}:
         return {
             "repository": "https://github.com/dso-org/deep-symbolic-optimization",
             "revision": None,
@@ -88,7 +89,8 @@ def _role(relative):
     if path.name == "benchmarks.csv":
         return "benchmark_definition"
     if (suffix in {".pt", ".pth", ".index", ".meta", ".data-00000-of-00001"}
-            or "SymbolicGPT" in relative or "PDE_dataset_0725" in relative
+            or "SymbolicGPT" in relative or relative.startswith("data/symbolicgpt/")
+            or "PDE_dataset_0725" in relative
             or "dict_datas_0725" in relative or "/control/data/" in relative
             or path.name == "word_dict.pkl"):
         return "training_asset"

@@ -1,10 +1,17 @@
 # Benchmark 范围与实验协议
 
-更新：2026-10-26。**新正式矩阵尚未冻结或启动，EqGPT继续暂缓。**
-本页只保存协议和范围；实测进展与未决条件统一见[开发准备](benchmark_preparation.md)，
-实时恢复入口见本地[研究交接](agent_handoff.md)。工程验收见[validation](validation.md)。
-下文目录数来自2026-10-21/22审计，不是当前运行完成数；来源和证据边界见[数据审计](dataset_audit.md)。
-代码、配置或评分改动使用新身份，不能覆盖旧冻结结果。
+11-25 更新：implicit_pde 当前计划为 4 个标量入口，每个 5 个 seed，合计 20 case／20 目标。误标为 TLC 的模拟场已退出计划，真实色谱已登记为实验二代数候选。11-12 混合冻结清单等待更正方式确认。[问题台账](implicit_dataset_issues.md) · [色谱任务卡](paper/chromatography_task_card.md)
+
+2026-11-10用户新授权已撤回全部旧成绩，并采用fit-only-v3计时与expression-fast-v4评分进行一次全分母复现。当前状态以[STATUS.md](../STATUS.md)、[新协议/实现报告](../results/planning/benchmark_restart_20261110/report.md)及有效批次登记为准。下文带日期进度与“旧终态不重跑”描述均为历史背景，不能当作本次授权或有效成绩；本代新终态仍不自动重试。旧入口完整备份在本轮entry_before。
+
+
+11月10日新用户授权ND/EqGPT/Green开发调优：[新协议与实际部署](../results/planning/finetune_20261110/report.md)。stage31已准备16配置/16新输入，96开发作业排队，实际调优拟合0，等待stage30原队列完成；预算不变、旧正式终态不重跑、不按主表分数选参数。此为正式曝光后的探索性开发版本，确认集仍用于开发选择，不称独立正式测试。E2E已对应NeurIPS2022官方End-to-End Transformer；目前公共评分故障不构成直接换模型的充分证据，条件替代保留独立方法身份。
+
+更新：2026-11-10；保存现场11:16:14北京时间。ND三核心×5的15正式终态全部ok，441证据/78封存输入已独立审计；结构恢复和积分未认证。E2E按用户新授权开发score300已执行，第一项仍超时，定位为公共SymPy代数化简；新开发score3600已结束，第一项评分1766秒后-11崩溃，正式预算不变。EqGPT新PINN真实原生500轮通过，15正式已完成并审计；Green Python版600新F/U已生成，五算子500对匹配原输入、stage30全50预检及两方法原生通过；Green-DSO25已实际提交、19项终态（19ok），Basis25等待；周期原MAT支持K11而不是假定K3，10项待确认。implicit正式0、PDE-Net合法正式配对0仍需逐条件解决。详见[最新实质报告](../results/planning/resolve_confirmed_20261110/report.md)与根[STATUS.md](../STATUS.md)。
+
+当前42003/bitahub-a21792749156298752443185，四物理核26/27/32/33、28十进制GB，只有一个拟合或LLM服务槽。等待、预检、原生通过、实际提交、终态和科学分析分开记录。原ODE935终态、公式SR760关闭/12640待提交不变；旧失败不重跑。
+
+本页保存协议和范围，实时状态以服务器为准；[研究交接](agent_handoff.md)含stage27/28闭合证据及stage30现有控制器，禁止重复部署或重启。下文历史目录规模不代表当前完成数，代码/数据/评分改动均用新身份，不覆盖封存证据。
 
 ## 已确认的比较规则
 
@@ -17,12 +24,20 @@
 - 方法内部预算使用冻结的推荐配置（优先上游默认/官方推荐值），T 是所有方法共同的外部上限。
 - 结果评分（预测与指标计算）不计入 T，单独设上限。
 
+11月10日[计时专项复核](../results/planning/timing_audit_20261110/report.md)确认原ODE全部11方法935条、stage21/22 SR240条均保存独立阶段额度。比较算法拟合/搜索时间使用`fit_seconds`；模型内部奖励和常数优化属于fit，benchmark外部留出预测及符号指标属于score。旧`runtime`包含评分，正常返回与worker失败范围又不同，不可当作fit时间。全流程CPU秒/GPU预留wall单列并保留；缺少精确阶段CPU测量时不推造训练成本。score-timeout/评估器崩溃应与fit失败分开解释，缺失指标不等于恢复0；旧终态不覆盖。
+
+2026-11-04首两ODE方法采用独立版本`ode-isolated-rhs300-v1`迁移既有共享系统开发预算到逐RHS300秒，保持原选参数。
+开发/正式样本量、划分和代数辅助评分差异均显式记录；这不是新预算下重新选优，也不回写旧失败。
+SINDy/PySINDy170、GP170、SISSO85、PySR85及DSO/PhySO170均已终态；PhySO含3个评分阶段timeout。SymbolicGPT73ok/12error、CPU DISCOVER85ok已完成并独立封存；LLM-SR85ok已封存并完成服务清理，E2E原score90/新score300开发失败保留，用户已授权扩时，stage27开发score3600已结束：评分1766秒后-11崩溃，正式0；正式仍300+5/setup300/score300，不混计排队/提交/完成。见[迁移协议](../results/planning/ode_budget_20261104/report.md)及[最新闭环](../results/planning/continuation_20261106/report.md)。
+正式生成seed0固定六条轨迹，case seeds0–4改变划分/拟合随机性、仅4种独特留出划分，不能作五套独立生成数据解释；原矩阵不回写。
+
 ### D2. 资源与并行
 
 正式实验按CPU/GPU资源配置分别比较，每target采用四个真实物理核心及冻结内存上限。
 GPU方法独占声明的设备；vLLM服务的CPU/GPU和子进程成本计入LLM-SR。
 CPU/GPU线程、CPU秒、峰值RSS和GPU占用wall秒均保存；实际编号在部署时核验。
-CPU16–19与72–75、当前容器4–7与60–63分别共享物理核心，不能当作两个独占槽。
+历史容器16–19/72–75、4–7/60–63，以及旧42018/当前42003的26/27/32/33与82/83/88/89分别为同胞，不能当两个独占槽。
+当前使用26/27/32/33四物理核及28十进制GB；四核跨两个socket，实际硬件/NUMA差异随批次记录。
 用户已明确准备阶段可并行，记录争用及重叠，不把独占要求套到所有代码/部署准备。
 容器最长48小时的限制应重新在线核验；以可完成分块的安全窗口派发。
 
@@ -48,6 +63,14 @@ CPU16–19与72–75、当前容器4–7与60–63分别共享物理核心，不
   配置为 `configs/benchmark/llmsr_llama31_8b_1k.json`。
 
 
+### SR复现数据与报告口径（2026-11-03用户确认）
+
+公式型SR直接使用CSV声明的train/test生成规则；通用run参数test_size=.2不表示公式数据按80/20随机划分。
+保持完整268公式的原协议复现范围，包含输入重合条目，逐数据/seed明确标注实际输入重合数量；未知不能记0。
+用户明确选择**只报告全量复现，不另列无重合子集排名**。不得因重合删除案例或改数据后仍沿用旧身份。
+这不支持独立测试/全球未见或无污染结论；输入不重合也不证明预训练无暴露。
+决定见`results/planning/layer4_sr_20261103/reporting_decision.json`，具体运行和失败分母见STATUS.md。
+
 ## 1. 要运行的 baseline 和任务
 
 按科学任务分别出表；所有登记数据进入覆盖台账。方法适用性由其当前 adapter 决定，效果差不作为删除方法或数据集的理由。
@@ -56,9 +79,9 @@ CPU16–19与72–75、当前容器4–7与60–63分别共享物理核心，不
 | --- | --- | --- |
 | 代数 SR、响应预测、本构、闭合 | DISCOVER (`dscv`)、DSO、E2E、SymbolicGPT、gplearn、PhySO、PySR、SISSO、LLM-SR、Operon (`pyoperon`)：10 个 | 268 个公式任务；25 个文件型 SR；7 个 FDE 响应；4 个独立本构入口；3 个闭合入口，共 307 个训练入口 |
 | ODE | 上述 10 个，加 SINDy、PySINDy：12 个 | 8 个 Core ODE 主测试系统；ball_drop 观测扩展；另有 4 个开发系统 |
-| 一维显式 PDE | PDE-FIND、SINDy、PySINDy、WSINDy (`weakform`)、DLGA、DeepMoD、DISCOVER、SPR、SGA；EqGPT暂缓（库存共10个） | 下表中满足一维、标量、一阶时间导数与网格条件的数据；pdefind_nd 另作相同数据上的观测方程对照 |
+| 一维显式 PDE | PDE-FIND、SINDy、PySINDy、WSINDy (`weakform`)、DLGA、DeepMoD、DISCOVER、SPR、SGA；EqGPT新PINN版本待准入（库存共10个） | 下表中满足一维、标量、一阶时间导数与网格条件的数据；pdefind_nd 另作相同数据上的观测方程对照 |
 | 多维、二阶时间、变系数 PDE | `pdefind_nd` | 对应下表的显式方程子轨；候选库需要先补齐并校准 |
-| 隐式与稳态 PDE | `implicit_pde` | implicit_mixed、12 个稳态入口；具备几何依据后运行 |
+| 隐式与稳态 PDE | `implicit_pde` | implicit_mixed、3 个稳态入口；待原生验收 |
 | 二维时间推进 | PDE-Net (`pdenet`) | 仅经核实的二维均匀周期网格，按联合系统预算单列；目前没有已验收的正式数据配对 |
 | Green 算子识别 | `green_dso`、`green_basis` | 23 个变体：6 个基础任务、15 个噪声变体、2 个参数变体 |
 
@@ -70,7 +93,7 @@ SR 的 268 个公式是覆盖候选上限。旧计划曾声明 Livermore2 子集
 
 ## 2. PDE 全名单与运行分组
 
-以下合计 **39 个时变 PDE 登记名 + 12 个稳态登记名**，不再只选曾得到有限残差的 10 个。
+以下合计 **30 个时变 PDE 登记名 + 3 个稳态登记名**，不再只选曾得到有限残差的 10 个。
 
 表中“一维组”指上一节的 10 个一维方法；ND 指 pdefind_nd，IP 指 implicit_pde。这是根据当前代码制定的配对方案，实际网格、实例和运行时仍需服务器逐项预检。
 
@@ -78,16 +101,15 @@ SR 的 268 个公式是覆盖候选上限。旧计划曾声明 Livermore2 子集
 | --- | --- | --- |
 | 标准一维方程，8 个 | `burgers`, `burgers_sine`, `kdv`, `chafee-infante`, `allen_cahn`, `convection_diffusion`, `PDE_divide`, `PDE_compound` | 一维组；ND 单列对照。先核实参考项、系数及候选库可表示性 |
 | 一维开发数据，2 个 | `fisher`, `fisher_linear` | 一维组、ND；保留开发成绩，不混入独立测试 |
-| 一维观测扩展，7 个 | `heat`, `tlc_burgers1d`, `vgs_I_0-100`, `vgs_I_100-200`, `vgs_II_0-1000`, `vgs_II_1000-2000`, `wave_breaking` | 一维组、ND；先核验均匀网格/投影。缺参考方程的条目只报观测泛化误差，不凭名称补造真值 |
-| 多维显式，4 个 | `advection_diffusion`, `burgers2d`, `tlc_heat_longtime`, `tlc_heat_multiscale_lesspoints` | ND；PDE-Net 另需证实二维周期边界，不能从“可加载”推断可用 |
+| 一维观测扩展，6 个 | `heat`, `vgs_I_0-100`, `vgs_I_100-200`, `vgs_II_0-1000`, `vgs_II_1000-2000`, `wave_breaking` | 一维组、ND；先核验均匀网格/投影。缺参考方程的条目只报观测泛化误差，不凭名称补造真值 |
+| 多维显式，2 个 | `advection_diffusion`, `burgers2d` | ND；PDE-Net 另需证实二维周期边界，不能从“可加载”推断可用 |
 | 二阶时间，2 个 | `klein_gordon`, `wave` | ND，目标为 u_tt；不强行交给 u_t adapter |
 | 变系数，2 个 | `parametric_burgers`, `parametric_convection_diffusion` | ND，预先声明坐标函数库；当前空 coordinate_basis 不够 |
 | 生成方程族，1 个入口 | `pdeformer_sinus` | 20 个生成方程逐实例登记；先验证未知系数函数的表示与评分，不能直接按普通常系数 PDE 收入排名 |
 | 混合导数隐式，1 个 | `implicit_mixed` | IP；显式检查 u_xt 与非平凡关系 |
 | FDE 场的整数阶诊断，5 个 | `fde_convection_diffusion_pde`, `fde_ground_water_flow_pde`, `fde_pt_fade_pde`, `fde_pt_fde_pde`, `fde_tsfade_fft_pde` | 一维组/ND，IP 仅在其 method_view 合法时使用；前两者需显式坐标与布局。报告的是整数阶关系诊断，不是已恢复分数阶算子 |
-| 几何或目标依据待补，7 个 | `tlc_burgers2d`, `tlc_heat_complex`, `tlc_heat_darcy`, `tlc_heat_multiscale`, `tlc_ns_long`, `tlc_wave_darcy`, `wdwake` | 保留覆盖项与阻塞原因。显式多维优先 ND；wave_darcy 先确认时间阶数、系数及接口。PDE-Net 还需周期边界证据 |
-| 已有几何描述的稳态，1 个 | `laplace_disk` | IP；检验极坐标观测到物理导数的计算及空间块留出 |
-| 几何依据待补的稳态，11 个 | `laplace_smile`, `poisson_eitech`, `tlc_steady_lid_driven`, `tlc_steady_ns2d`, `tlc_steady_ns_0_obstacle`, `tlc_steady_ns_4_obstacle`, `tlc_steady_poisson1_cg_data`, `tlc_steady_poisson_3d`, `tlc_steady_poisson_boltzmann2d`, `tlc_steady_poisson_classic`, `tlc_steady_poisson_manyarea` | IP；有效区域、孔洞、接口或源项补齐后运行，不能把缺失区域插值成有效观测 |
+| 几何或目标依据待补，1 个 | `wdwake` | 与其来源核查一起保留。 |
+| 来源支持的稳态观测，3 个 | `laplace_disk`, `laplace_smile`, `poisson_eitech` | IP；保留环域和作者掩码证据，待原生验收。 |
 
 未注册的 PDE 资产也保留：`diffusion_raw`（布局/坐标未确认）、`beam`（导数阶数待确认）、`pde_compound_eqgpt`（来源符号冲突）。这三项不能因不在 runner 注册表就消失；目前作为待接入项。
 
@@ -114,7 +136,7 @@ SR 的 268 个公式是覆盖候选上限。旧计划曾声明 Livermore2 子集
 | DISCOVER | 三阶导数与乘积/幂语法、表达式长度、搜索 batch/迭代预算 | 排查常数/零解偏好、表达式导出与留出评分；保留失败记录 |
 | SPR | 与 DISCOVER 对齐的语法，PINN 预训练/交替训练/搜索预算分配 | 同一 300 秒内明确每阶段成本；不能大部分时间用于无有效产出的预训练 |
 | SGA | 树深/宽、种群/代数、复杂度罚项、导数尺度与候选有效性 | SVD/数值问题先定位为实现或数据问题；原生搜索分数不能直接当正式 AIC |
-| EqGPT | token 语法、采样/常数优化、代理训练比例 | 核对预训练资产和方程重叠；当前实现未含原论文最终 PINN 精修，记录实现变体 |
+| EqGPT | token 语法、采样/常数优化、代理训练比例 | 核对预训练资产和方程重叠；新增可选PINN精修已完成本地验证；论文OLS/官方TLS-SVD差异、新源与预算共享需显式记录，正式待准入 |
 | pdefind_nd | spatial_order、库项、阈值、坐标函数基、邻域/样本数 | 默认 spatial_order=2 不包含 KdV 三阶导数；当前库缺部分非线性扩散乘积。不能仅增加 max_terms 就声称补齐库 |
 | implicit_pde | 混合导数库、max_terms、null_tolerance、已知源约束及归一化 | 拒绝零式、自复制及共同趋零因子；多条同样成立关系单独报告 |
 | PDE-Net | 差分阶数/核、训练步数、稀疏阈值、时间步 rollout | 先找到边界和维度合法的配对；无合法配对时明确“当前覆盖 0”，不伪造一维试验 |
@@ -204,3 +226,7 @@ SR 主轨沿用发布的 function_set；另行扩展语法时作为新协议，�
   case，其余3752个不变；15164对构造差分、10项回归通过。详见[工程验收](validation.md#工程记录)。
 - PIC未通过排名验证；物理可信度缺专家标签和judge对照。验证价值后再扩展。
 - 新噪声、稀疏、OOD和anytime研究另立协议；AI Feynman/SINDy-PI尚未集成。
+
+11月10日最终EqGPT证据：[340文件/78封存输入独立审计](../results/planning/resolve_confirmed_20261110/eqgpt_final_independent_audit.json)。15执行ok；残差13全有限、2部分有限（NRMSE未知），支持/系数恢复均0、15积分均缺元数据弃权。去重CPU453.79秒、GPU预留wall451.94秒。Green两方法原生均通过；DSO正式25已提交，最新快照19项终态（19ok）；Basis25已准入等待。
+
+E2E评分隔离已有未启用实现：expression_guard.py及同级私有worker，20新+8既有指标测试共28个不同测试通过，含受控子进程段错误/超时及旧指标一致性；保留表达式检查通过。未接入benchmark或部署正式新评分，科学协议选择仍待确认。Green实际准入及25项真实提交已独立核验，见[36份准入审计](../results/planning/resolve_confirmed_20261110/green_admission_independent_audit.json)。

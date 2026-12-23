@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import itertools
 import json
 import math
@@ -15,7 +14,10 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.calibrate_ode_sindy_development import digest, evaluate_development_problem, write
+from kd.benchmark_identity import file_digest  # noqa: E402
+from kd.benchmark_store import read_json  # noqa: E402
+from scripts._calibration import digest, rank_by_nrmse, run_trial, write  # noqa: E402
+from scripts.calibrate_ode_sindy_development import evaluate_development_problem  # noqa: E402
 
 METHODS = ("gplearn", "pyoperon", "pysr", "sisso")
 GRAMMAR = ("add", "sub", "mul", "div", "sin", "cos", "exp", "log", "sqrt", "const")
@@ -71,33 +73,19 @@ def candidates(model):
 
 
 def rank_candidates(rows, expected_per_candidate):
-    ranking = []
-    for index in sorted({r["config_index"] for r in rows}):
-        selected = [r for r in rows if r["config_index"] == index]
-        valid = [r for r in selected if r["status"] == "ok"
-                 and r.get("test_nrmse") is not None and math.isfinite(r["test_nrmse"])
-                 and r.get("expression_complexity") is not None]
-        failures = expected_per_candidate - len(valid)
-        loss = sum(math.log10(max(r["test_nrmse"], 1e-12)) + .1 * r["expression_complexity"] for r in valid)
-        ranking.append(dict(config_index=index, valid=len(valid), expected=expected_per_candidate,
-                            failures=failures, loss=(loss + 6 * failures) / expected_per_candidate))
-    return sorted(ranking, key=lambda r: (r["failures"], r["loss"], r["config_index"]))
+    return rank_by_nrmse(rows, expected_per_candidate, "test_nrmse")
 
 
 def worker(job_path):
     import numpy as np
     from kd.benchmark_execution import PhaseClock
 
-    job = json.loads(job_path.read_text())
+    job = read_json(job_path)
     clock = PhaseClock(job_path.parent / "phase.json", started=float(os.environ["KD_BENCHMARK_STARTED"]), policy=job["policy"])
     try:
         np.random.seed(job["seed"])
         random.seed(job["seed"])
-        with np.load(job["fixture_path"]) as fixture:
-            problem = {key: fixture[key].copy() for key in ("X_train", "X_test", "y_train", "y_test")}
-        problem.update(variable_names=["x1", "x2"], target="y", ground_truth=FORMULAS[job["fixture"]],
-                       split="independent_generated_development_samples",
-                       metadata={"benchmark_function_set": list(GRAMMAR), "data_seed": job["data_seed"]})
+        problem = load_sr_problem(job)
         with clock:
             result = evaluate_development_problem(problem, job["case"])
         result.setdefault("status", "ok")
@@ -110,8 +98,30 @@ def worker(job_path):
     write(job_path.parent / "worker_result.json", result)
 
 
-def prepare(output, models):
+def save_sr_fixtures(output):
     import numpy as np
+
+    fixtures = {}
+    for name, seed in itertools.product(FORMULAS, range(3)):
+        problem = generated_problem(name, 71821 + seed)
+        path = output / f"{name}_{seed}.npz"
+        np.savez_compressed(path, **{key: problem[key] for key in ("X_train", "X_test", "y_train", "y_test")})
+        fixtures[f"{name}:{seed}"] = {"path": str(path), "sha256": file_digest(path)}
+    return fixtures
+
+
+def load_sr_problem(job):
+    import numpy as np
+
+    with np.load(job["fixture_path"]) as fixture:
+        problem = {key: fixture[key].copy() for key in ("X_train", "X_test", "y_train", "y_test")}
+    problem.update(variable_names=["x1", "x2"], target="y", ground_truth=FORMULAS[job["fixture"]],
+                   split="independent_generated_development_samples",
+                   metadata={"benchmark_function_set": list(GRAMMAR), "data_seed": job["data_seed"]})
+    return problem
+
+
+def prepare(output, models):
     import run_benchmark as runner
     from kd.benchmark_identity import source_fingerprint, environment_fingerprint
     from kd.benchmark_resources import slot_policy
@@ -122,12 +132,7 @@ def prepare(output, models):
     if len(cpus) < 4:
         raise RuntimeError("Four-core CPU slot required")
     output.mkdir(parents=True)
-    fixtures = {}
-    for name, seed in itertools.product(FORMULAS, [0, 1, 2]):
-        problem = generated_problem(name, 71821 + seed)
-        path = output / f"{name}_{seed}.npz"
-        np.savez_compressed(path, **{key: problem[key] for key in ("X_train", "X_test", "y_train", "y_test")})
-        fixtures[f"{name}:{seed}"] = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    fixtures = save_sr_fixtures(output)
     catalog, _ = runner.dataset_catalog()
     templates = {c["model"]: c for c in runner.build_experiments(catalog, models=models, datasets=["Koza-2"], profile="full")}
     assert set(templates) == set(models)
@@ -144,20 +149,20 @@ def prepare(output, models):
                     reference_evaluation="structure and coefficient diagnostics only; symbolic equality disabled for all candidates",
                     resources=slot_policy("cpu", cpus=cpus[:4], memory_limit_mb=8192),
                     source_fingerprint=source_fingerprint(ROOT), environment_fingerprint=environment_fingerprint(),
-                    script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+                    script_sha256=file_digest(__file__))
     write(output / "protocol.json", protocol)
     print(json.dumps(dict(models=models, screen_fits=32*len(models), confirm_fits=36*len(models))))
 
 
 def run(output, models, probe=False):
-    from kd.benchmark_execution import PhaseClock, case_lock, execution_policy, supervise
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_identity import source_fingerprint
 
-    protocol = json.loads((output / "protocol.json").read_text())
+    protocol = read_json(output / "protocol.json")
     assert set(models) == set(protocol["models"])
     assert source_fingerprint(ROOT)["sha256"] == protocol["source_fingerprint"]["sha256"]
     for fixture in protocol["fixtures"].values():
-        assert hashlib.sha256(Path(fixture["path"]).read_bytes()).hexdigest() == fixture["sha256"]
+        assert file_digest(fixture["path"]) == fixture["sha256"]
 
     def trial(model, index, fixture, seed, stage):
         case = copy.deepcopy(protocol["templates"][model])
@@ -171,34 +176,15 @@ def run(output, models, probe=False):
                    data_seed=71821+seed, stage=stage, case=case, fixture_path=asset["path"],
                    policy=execution_policy(seconds, setup_timeout=300, score_timeout=60, resource_policy=protocol["resources"]))
         directory = output / ("probes" if stage == "probe" else "trials") / digest(job)
-        directory.mkdir(parents=True, exist_ok=True)
-        terminal = directory / "result.json"
-        with case_lock(directory):
-            if terminal.exists():
-                return json.loads(terminal.read_text())
-            if (directory / "worker.json").exists():
-                raise RuntimeError(f"Interrupted worker needs explicit recovery: {directory}")
-            write(directory / "job.json", job)
-            outcome = supervise([sys.executable, str(Path(__file__).resolve()), "--worker", str(directory / "job.json")],
-                                cwd=directory, log_path=directory / "run.log", phase_path=directory / "phase.json",
-                                policy=job["policy"], device="cpu", model=model)
-            if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-                result = dict(status="resource_limit" if outcome["resource_limit"] else "timeout" if outcome["timeout_phase"] else "error")
-            elif (directory / "worker_result.json").exists():
-                result = json.loads((directory / "worker_result.json").read_text())
-            else:
-                result = dict(status="error", error="Missing worker output")
-            result.update(model=model, config_index=index, fixture=fixture, seed=seed, stage=stage,
-                          supervision=outcome, trial_id=directory.name)
-            write(terminal, result)
-            print(f"{model} {stage} c{index} {fixture} s{seed}: {result['status']} {result.get('test_nrmse')}", flush=True)
-            return result
+        fields = dict(model=model, config_index=index, fixture=fixture, seed=seed, stage=stage)
+        return run_trial(directory, __file__, job, "cpu", fields, missing="Missing worker output")
 
     for model in models:
         if probe:
             trial(model, 1, "polynomial", 0, "probe")
             continue
         rows = []
+        ranks = []
         for stage in ("screen", "confirm"):
             indices = range(8) if stage == "screen" else [r["config_index"] for r in ranks[:2]]
             spec = protocol[stage]

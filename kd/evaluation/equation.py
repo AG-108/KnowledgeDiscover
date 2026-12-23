@@ -35,7 +35,7 @@ def problems(dataset, case):
             "target": target.key,
             "equation_target": target.to_dict(),
             "ground_truth": None,
-            "metadata": equation_spec(dataset, target),
+            "metadata": equation_spec(dataset, target, spatial_order=case["model_params"].get("spatial_order", 2)),
             "split": "spatial_block_with_support_gap"
             if isinstance(dataset, SteadyPDEDataset)
             else "temporal_block_with_support_gap",
@@ -183,9 +183,11 @@ def run(dataset, problem, case):
     test_ns, test_diag = namespace(test, **options)
     fields = state_fields(dataset)
     implicit = target.kind == "implicit"
-    X, terms = library(train_ns, fields, implicit=implicit, coordinate_basis=model.coordinate_basis)
+    X, terms = library(train_ns, fields, implicit=implicit, coordinate_basis=model.coordinate_basis,
+                       library_version=model.library_version)
     Xt, test_terms = library(
-        test_ns, fields, implicit=implicit, coordinate_basis=model.coordinate_basis
+        test_ns, fields, implicit=implicit, coordinate_basis=model.coordinate_basis,
+        library_version=model.library_version
     )
     if terms != test_terms:
         raise RuntimeError("Observation-independent candidate library changed")
@@ -326,10 +328,11 @@ def run(dataset, problem, case):
         "method_provenance": {
             "method": case["model"],
             "coordinate_basis": model.coordinate_basis,
+            "library_version": model.library_version,
             "fit_unit": "one equation target, independent fit",
         },
         "details": {
-            "equation": equation_spec(dataset, target),
+            "equation": equation_spec(dataset, target, spatial_order=model.spatial_order),
             "train_derivatives": train_diag,
             "test_derivatives": test_diag,
             "discovery": model.diagnostics_,

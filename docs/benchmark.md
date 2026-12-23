@@ -1,6 +1,6 @@
 # 统一 benchmark
 
-当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](data.md#source-issues)。数据 domain-v4；新增轨指标 2.3。
+当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](data.md#source-issues)。数据协议为 `domain-v5`。新建任务默认指标版本为 `4.1`，独立轨的 `2.2` 和 `2.3` 按 `kd/benchmark_protocol.py` 分开记录。
 
 `run_benchmark.py` 统一组织 symbolic regression（`sr`）、ODE discovery（`ode`）和 PDE
 discovery（`pde`）任务。数据清单来自 `kd.dataset.DATASET_REGISTRY`、
@@ -9,6 +9,21 @@ model/dataset/seed 组合（case）先枚举 instance/target，再为每个 targ
 
 指标定义见 [指标协议](benchmark_metrics.md)，方法变体与适用范围见
 [方法与数据卡片](methods.md)，预算公平性规则与主实验计划见 [计划](benchmark_plan.md)。
+
+## 复查已冻结的实验
+
+使用原始 case 清单，保留其中的 `metric_protocol_version` 和 `evaluation.ode_rollout.protocol`。
+旧清单的 `4.0` 和 `ode-rollout-v1` 仍可用。用新版本复评时另存输出，按评分版本分别汇总。
+
+| 输入 | 可指定的绝对路径 | 默认先查 | 左侧目录不存在时查 |
+| --- | --- | --- | --- |
+| 各阶段生成的输入文件 | `KD_BENCHMARK_INPUT_VIEWS` | `../input_views` | `results/input_views` |
+| 材料、流场、色谱等原始数据 | `KD_BENCHMARK_ASSETS` | `../assets` | `kd/dataset` |
+
+路径相对于仓库根目录。设置环境变量后只使用指定目录。选定目录后若文件缺失或哈希不符，程序终止对应任务。
+有 `approved_input_sha256` 的回归任务在拟合前核对该工况全部目标的训练和测试数组。
+按批次生成的 PDE 先验和删库实验还要核对 `clean_field` 的批次、方程和时间切分，缺失时禁止套用默认场。
+通过输入检查只说明当前数据符合清单，拟合和评分仍需分别验证。
 
 ## 配置结构
 
@@ -151,8 +166,7 @@ CPU 与 RSS 纳入本槽。普通完成保留服务，RSS 超限终止服务和 
 | 落球：`ball_drop` | 实验 ODE 动力学发现 | `ode` | 位置、速度、质量、直径 → 位置/速度导数；整轨迹留出 |
 | VGS：`vgs_I_0-100`、`vgs_I_100-200`、`vgs_II_0-1000`、`vgs_II_1000-2000` | 自由界面时变 PDE 发现 | `pde` | 各 500 × 500 的 `h(x,t)`；相邻窗口需按同一物理家族管理 |
 | 波破碎：`wave_breaking` | 实验波面 PDE 发现 | `pde` | runner 专用加载器；23 个原始实例，需验证插值投影与边界 |
-| TLC：9 个 `tlc_*` 名称 | 一维/二维时变 PDE，含多场系统 | `pde` | 3 项已无损恢复规则网格；`tlc_burgers1d` 可进入一维适配器；二维两项接入 pdefind_nd；散点六项保留来源阻塞 |
-| TLC：另 9 个稳态文件 | 二维/三维稳态 PDE 与稳态流动约束 | steady_pde | 独立稳态接口已接入；有效域/界面来源仍阻塞 |
+| TLC-Rf、TLC-CC | 薄层与柱色谱实测值 | `sr` | 实验二物理条件留出，见[任务卡](paper/chromatography_task_card.md) |
 | WDwake：`wdwake` | 二维双速度场 PDE 发现 | `pde` | 坐标来源、不同方向步长和边界未解决；现在预检查明确阻止不正确的 PDE-Net 拟合 |
 | Green function：6 基础家族及参数/噪声变体 | Green 核函数 / 算子反演 | green，opt-in | 23 算子实例，联合 forcing 积分响应损失；两份身份未明副本不注册 |
 | Green 目录中的 2 个 pyqg NetCDF | 亚网格闭合关系发现 | sr，opt-in | run0→run1，q_subgrid_forcing 两层独立目标；离线评分 |
@@ -161,7 +175,7 @@ CPU 与 RSS 纳入本槽。普通完成保留服务，RSS 超限终止服务和 
 Heat 缺发布的系数真值；不把从数据拟合的扩散系数登记为真值。EqGPT 的 PDE_compound
 仍因说明符号冲突及较大参考残差留在待核验清单。
 
-当前数据协议为 `domain-v4`，物理任务、来源、实例、目标和划分写入 catalog、case 与 manifest；
+当前数据协议为 `domain-v5`，物理任务、来源、实例、目标和划分写入 catalog、case 与 manifest；
 结果按数据协议和物理任务分组，配对比较也隔离协议。该字段参与 case 身份哈希，新旧协议不能续跑混用。
 固体原始 `load_dataset` / `load_solid_*` API 保留合并表用于数据检查；benchmark 始终通过
 `load_constitutive_instances` 展开，材料身份依据文件名而非跨研究的人工身份核验。
@@ -169,7 +183,8 @@ Heat 缺发布的系数真值；不把从数据拟合的扩散系数登记为真
 
 加入 SISSO 后，默认 `full` 单 seed 枚举 **333 个独立名称、3350 cases**（含不适用组合；2026-10-20 重新统计，比此前 330 / 3311 多出 10-16 接入的三个 PDE 数据 × 13 个 PDE 方法，均无 SISSO case）。
 此前 23 方法的记录为 3024 cases / 4470 target fits；最新 target 容量应重新导出库存。
-TLC 当前 89/99 组合不适用；矩阵枚举不等于正式主轨已经冻结。
+2026-12-21 本地 `full` 单 seed 默认枚举 **315 个名称、3224 cases**。此前误标 TLC 的模拟场已退出，减少 9 × 13 个时变 PDE 和 9 个稳态 case。
+当前 SR 2740、ODE 156、PDE 325、稳态 3。此数包含尚未检查兼容性的组合，不能作正式实验的有效分母。正式范围见 [Benchmark 计划](benchmark_plan.md)。
 已接入、来源阻塞、opt-in 名称及重复资产可用以下命令导出；无需训练模型：
 
 ```bash

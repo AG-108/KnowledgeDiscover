@@ -64,8 +64,6 @@ def validate_pde(dataset, model):
     name = dataset.equation_name.lower()
     if name in {"wake", "wdwake"}:
         raise SkipCase("source_blocked: WDwake physical coordinates and boundaries are unverified")
-    if name == "tlc_wave_darcy":
-        raise SkipCase("source_blocked: temporal order, coefficient and interface evidence required")
     dependencies = set(getattr(dataset, "protocol_metadata", {}).get("coefficient_dependencies", []))
     if dependencies - set(capability.coefficient_axes):
         raise SkipCase(f"method_unsupported: {model} adapter cannot discover coefficient "

@@ -140,7 +140,7 @@ verification. See the [method card](methods.md#d2-method-parallelism-c7).
 
 Server-only files live under `server/`: `env/` (activation scripts and the private
 settings template), `docker/sissopp/` (SISSO++ image recipe) and `launch/`
-(`serve_llmsr_backbone.sh`, `tune_pde_20261017.py`). The 2026-09 launch and
+(`serve_llmsr_backbone.sh`). The 2026-09 launch and
 persistence scripts were removed on 2026-10-20 together with their result
 directories; they remain in commit `718588b`.
 

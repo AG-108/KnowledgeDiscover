@@ -5,6 +5,41 @@
 以下工程验收按各项所列日期解释；来源不足项见 [待解决问题](data.md#source-issues)。
 四方法主队列已获用户授权；代码与独立精度校准结果不作为主实验性能排名。
 
+## 代码清理（2026-12-21）
+
+旧云表、代理 IC、按日期部署和汇报脚本已退役。保留冻结报告入口 `scripts/report_frozen_benchmark.py`。
+当前校准入口共享 `scripts/_calibration.py`。PDE 校准在 prepare 和 run 两步核对共享文件的 SHA-256。
+历史任务使用原冻结源码，新校准使用新目录，不能沿用旧清单。旧协议的实验范围和计分规则仍以各自的清单为准。
+以下历史记录中的部分解压目录及退役云表已移除。相同内容的解压文件经 SHA-256 与已有证据包逐一比对后删除。
+
+## 脚本清理（2026-10-27）
+
+检查`tests/`、`scripts/`、`server/`、`examples/`、`kd/utils/`及`.local/`的用途和引用。
+44个测试模块中的581个测试函数仍有回归用途，未按文件大小或日期删除测试。
+删除未被活动代码引用的`kd/utils/probe_pdefoundry2.py`（外部HDF5临时探查工具），
+以及`.local/`中的旧端口连接检查、旧neural-v2暂停/关闭脚本和三个一次性检查脚本。
+另删除根目录忽略的会话副本。共8文件、8,328,742 bytes（7.94 MiB），没有备份目录。
+当前42019恢复工具、冻结源码、原始失败和结果、历史报告生成工具保留。
+
+`tests/test_dataset_integration.py::test_ordinary_sga_scores_weighted_export_and_never_display`
+的Model替身补齐`division_mode="protected"`和`context_.numerical_rejections=0`，
+与现行SGA默认模式和runner诊断字段一致；原断言保持。此前两个失败均通过。
+Windows Python3.10.21实际执行：**71 passed、14 warnings、20.91秒**。
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+& 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe' -X utf8 -B -m pytest -q -p no:cacheprovider tests/test_dataset_integration.py tests/test_kd_sga_dataset.py
+git diff --check
+```
+
+证据：[删除计划及原哈希](../results/maintenance_cleanup_20261027/manifest.json)、
+[实际核验](../results/maintenance_cleanup_20261027/checks.json)、
+[测试日志](../results/maintenance_cleanup_20261027/pytest.log)。计划42文件，实际删除8文件；
+自动审批检查以“blocked by policy”拒绝缓存删除，34个缓存文件（854,182 bytes）仍在。
+日志为PowerShell生成的UTF-16文本。未运行完整测试套件或远端检查，未启动正式实验。
+算法、数据、切分及评分协议未改变；测试通过不构成科学性能结论。
+删除`kd/`下文件会改变新运行的源码指纹，旧批次仍须使用原冻结源码。
+
 ## dataset整理（2026-10-27）
 
 按用户要求，先从五个方法仓库中提取数据并删除旧实现，再统一数据目录。现在
@@ -19,7 +54,7 @@
 路径。新增目录入口、FDE和pyqg说明。FDE压缩包及原提取清单未改写；后者改名为
 `data/fde/extraction_manifest.json`，内部旧路径按历史提取记录解释。
 
-**实现范围。** `_base.py`的落球、橡胶、CYT、solid、VGS入口，`_catalog.py`的TLC/WDwake，
+**实现范围。** `_base.py`的落球、橡胶、CYT、solid、VGS入口， `_catalog.py` 的 WDwake，
 `_advanced.py`/`_domain.py`/`_fractional.py`的数据路径，`_green.py`/`_closure.py`/
 `_file_sr.py`的加载前缀，以及`_metadata.py`、`_provenance.py`、`_overlap.py`的来源引用
 同步到新目录。Green MAT和pyqg NetCDF分目录；EqGPT手册放到`handbook/`。三个模型包
@@ -296,7 +331,7 @@ slots-v3 只重新绑定本容器实际 CPU 编号与 GPU UUID，参数、时间
 | 工作 | 交付与验证 | 保留的边界 |
 | --- | --- | --- |
 | A1 | CYT 16 坐标块留出；85 固体源实例保留全部观测、整应变率留出；目标泄漏拒绝、资格判定与失败分母；rubber 官方训练/测试组合隔离；WaveBreaking 按帧空间投影 | 单位、物理材料身份、跨几何 OOD 未认证 |
-| A2 | TLC 三网格无损重排；MAT 嵌入坐标与轴顺序；分侧计算训练导数；Allen–Cahn、对流扩散、Burgers sine 参考残差；Heat 不臆造系数 | compound 符号冲突、Heat 系数及未解码字段仍阻塞 |
+| A2 | 时间戳场 CSV 的无损重排；MAT 嵌入坐标与轴顺序；分侧计算训练导数；Allen–Cahn、对流扩散、Burgers sine 参考残差；Heat 不臆造系数 | compound 符号冲突、Heat 系数及未解码字段仍阻塞 |
 | A3 | 多维分轴导数、多场/辅助场、守护散点局部多项式、二阶时间与混合导数、固定参数基；pdefind_nd 独立目标预算 | WDwake 与部分散点/参数数据缺坐标或几何证据；高阶 rollout 未完成 |
 | A4 | 12 份稳态文件显式状态；独立 steady_pde；空间支持隔离；implicit_pde 非平凡性、秩/歧义与训练尺度固定的残差评分 | 缺几何/掩码数据保持 source_blocked；低残差不证明唯一恢复，无 BVP 时预测 abstain |
 | A5 | 23 Green 实例、6 家族；整 forcing 60/20/20 留出；实际积分权重、固定 U_hom；DSO 积分响应损失及有限核基；训练/测试/参考隔离 | periodic/jump 缺 ExactGreen；两个来源未知 MAT 不注册；噪声尺度和物理 forcing 身份未认证 |
@@ -514,5 +549,5 @@ $simplifyPython = 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-2026092
 - **代码整理（2026-10-07）**：移除 56 个无现用引用的旧文件（PDE-Net 独立训练/调试脚本及 aTEAM 上游测试、DISCOVER 的 TensorFlow 组件与无调用方 dataset、绑定旧结果路径的 hpc 队列脚本）。公共调度、进度与分方法报告提取到 `kd/benchmark_batch.py`；`load_config_new` 为 `load_config` 的兼容别名；保留 PDE-Net 运行时导入的 `aTEAM/pdetools/example/` 及其许可证。Python 文件 306 → 269；服务器主实验继续使用冻结快照 `/opt/kd/releases/four_methods_20261005_v1`。临时恢复副本已于 10-08 删除。
 - **工程计划（2026-10-11，10-14 修订）**：P1-1～P1-4（任务能力、实际输入身份、SGA 方程导出、全实例预检与资产角色）完成，见[数据接入修复](data.md#domain-v5-接入修复2026-10-11)。封存与 summary snapshot 改为原子发布，复用已有 snapshot 前核对 hash 与名称，只覆盖进程中断边界，不等于断电持久化；显式恢复工具仅在出现实际恢复需求时追加。核心 CI 补入 4 个现有测试入口和 9 个模块的 Ruff，本地隔离环境 153 passed，未取得远程 CI 结果。summary 成本三组真实输入重放中位数 0.13–0.28 秒，证据不足以支持节流，暂不优化。来源认证与原生短拟合为独立条件分支，未启动。
 - **工程精简（2026-10-13）**：删除 `_failure` 中被覆盖的能力状态赋值和冻结报告的重复 hash；PDEFind 活动配置与示例移除 `alpha/max_iter`（显式传入仍接受并警告，求解算法不变）；配置 CLI 测试替换环境指纹扫描，共用 helper 移入 `tests/benchmark_helpers.py`；PDE 准备与切片移入 `kd/benchmark_preparation.py`，预检和执行共用 `prepare_views` 与导数 stencil 规则，统一指标版本推导与执行策略 hash。相关回归 512 passed。源码与 PDEFind 配置变化，新运行使用新输出身份。
-- **results 清理（2026-10-20）**：按用户要求，先将 smoke、dry-run、preflight 产物（1,812 个文件，23.12 MiB）移入 `.local/results_cleanup_20261020/quarantine/`；随后同日删除 `results/` 下其余内容，只保留 `results/analysis/{combined_results_20261017,cloud_results_20261016,pde_extension_20261017}/` 和从根目录移入的 `results/knowledge_discover_results_20261016_summary.tar.gz`。隔离目录已不存在。未修改函数、实验配置或评价协议，未改写历史 smoke 的成功或失败记录。
+- **results 清理（2026-10-20）**：按用户要求，先将 smoke、dry-run、preflight 产物（1,812 个文件，23.12 MiB）移入 `.local/results_cleanup_20261020/quarantine/`；随后同日删除 `results/` 下其余内容，只保留 `results/analysis/{combined_results_20261017,cloud_results_20261016,pde_extension_20261017}/` 和当时从根目录移入的汇总归档。2026-11-30 按用户决定删除该归档，分析记录见 [组合结果](../results/analysis/combined_results_20261017/)。隔离目录已不存在。未修改函数、实验配置或评价协议，未改写历史 smoke 的成功或失败记录。
 - **同步冲突清理（2026-10-20）**：73 个未跟踪的 `-Solaris` 文件均有对应无后缀文件（71 个内容不同）；原字节归档在 `.local/sync_cleanup_20261020/`。该次清理实际把较新的 `*-Solaris` 副本隔离掉了；同日恢复 69 个文件。OneDrive 同时把 `.git` 中的本地 main 退回到 1 月的 `bc404ed`，真实历史为 GitHub 上的 `741b837`；清理结果最终作为一次提交接在 `741b837` 之后。`kd/benchmark_identity.py:source_fingerprint` 递归纳入 `kd/` 等目录，文件变化会改变新运行的源码身份；继续旧批次须使用与旧身份一致的冻结源码，不能绕过身份检查。

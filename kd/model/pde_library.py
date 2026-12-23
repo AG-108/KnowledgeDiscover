@@ -16,7 +16,12 @@ EXTRA_TERMS = ("u**2*u_x", "u*u_xxx", "u_x*u_xx", "u_xx**2")
 RADIAL_TERMS = ("u_x/x", "u/x", "u/x**2", "u_xx/x")
 
 
-def library_names(kind="compact", coordinate_terms=False, x=None):
+def library_names(kind="compact", coordinate_terms=False, x=None, exclude=()):
+    """Declared library; ``exclude`` removes named columns (Beyond-Library ablation).
+
+    Every excluded name must be a member of the unablated library, so an
+    ablation can never silently become a no-op.
+    """
     if kind not in {"compact", "extended"}:
         raise ValueError("library kind must be compact or extended")
     names = list(BASE_TERMS + (EXTRA_TERMS if kind == "extended" else ()))
@@ -25,7 +30,11 @@ def library_names(kind="compact", coordinate_terms=False, x=None):
         # A radial coordinate chart must not cross or touch its singularity.
         if np.min(x) > 1e-8 or np.max(x) < -1e-8:
             names.extend(RADIAL_TERMS)
-    return names
+    exclude = tuple(exclude or ())
+    missing = sorted(set(exclude) - set(names))
+    if missing:
+        raise ValueError(f"excluded library terms are not in the declared library: {missing}")
+    return [name for name in names if name not in exclude]
 
 
 def evaluate_terms(names, values):
@@ -45,7 +54,8 @@ def evaluate_terms(names, values):
     return [terms[name] for name in names]
 
 
-def grid_problem(dataset, kind="compact", coordinate_terms=False, stencil=7):
+def grid_problem(dataset, kind="compact", coordinate_terms=False, stencil=7, *, derivatives=None,
+                 exclude=(), prior_terms=()):
     from kd.dataset._derivatives import axis_derivative
 
     data = dataset.get_data()
@@ -53,15 +63,51 @@ def grid_problem(dataset, kind="compact", coordinate_terms=False, stencil=7):
     u = np.asarray(data["usol"], dtype=float).squeeze()
     if u.shape != (len(x), len(t)):
         u = u.T
-    names = library_names(kind, coordinate_terms, x)
+    names = library_names(kind, coordinate_terms, x, exclude)
     values = {"u": u, "x": np.broadcast_to(x[:, None], u.shape)}
-    values.update({"u_" + "x" * order: axis_derivative(u, x, order, 0, stencil)
-                   for order in (1, 2, 3)})
-    target = axis_derivative(u, t, 1, 1, stencil)
-    theta = np.column_stack([v.ravel() for v in evaluate_terms(names, values)])
+    if derivatives is None:
+        values.update({"u_" + "x" * order: axis_derivative(u, x, order, 0, stencil)
+                       for order in (1, 2, 3)})
+        target = axis_derivative(u, t, 1, 1, stencil)
+    else:
+        if u.shape != (len(x), len(t)) or stencil < 5 or stencil % 2 != 1:
+            raise ValueError("Invalid PDE-FIND reference grid or stencil")
+        supplied = derivatives.for_grid(x, t)
+        values.update({key: supplied[key] for key in ("u_x", "u_xx", "u_xxx")})
+        target = supplied["u_t"]
+    columns = evaluate_terms(names, values)
+    if prior_terms:
+        from kd.benchmark_prior import term_values
+
+        for term in resolve_prior_terms(prior_terms, names, exclude=exclude):
+            if term not in names:
+                columns.append(term_values(term, values, require_finite=False))
+                names.append(term)
+    theta = np.column_stack([value.ravel() for value in columns])
     good = np.isfinite(theta).all(axis=1) & np.isfinite(target.ravel())
+    if derivatives is not None:
+        # Preserve the numeric stencil's fitting rows on both axes.
+        radius = stencil // 2
+        interior = np.zeros(u.shape, dtype=bool)
+        interior[radius:-radius, radius:-radius] = True
+        good &= interior.ravel()
     return theta[good], target.ravel()[good], names
 
+
+
+def resolve_prior_terms(terms, labels, *, exclude=()):
+    from kd.benchmark_prior import term_expression
+
+    names = ("u", "x", "u_x", "u_xx", "u_xxx")
+    label_map = {term_expression(label, names): label for label in labels if label != "1"}
+    forbidden = {term_expression(label, names) for label in exclude if label != "1"}
+    resolved = []
+    for term in terms:
+        parsed = term_expression(term, names)
+        if parsed in forbidden:
+            raise ValueError(f"Prior term conflicts with library exclusion: {term}")
+        resolved.append(label_map.get(parsed, str(parsed)))
+    return tuple(dict.fromkeys(resolved))
 
 def normalized_stlsq(theta, target, threshold=0.01, ridge=1e-6, max_iter=30):
     """Threshold dimensionless contributions; debias the selected support."""

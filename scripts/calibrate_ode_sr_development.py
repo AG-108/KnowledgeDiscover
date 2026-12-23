@@ -3,19 +3,20 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import itertools
 import json
 import os
 from pathlib import Path
 import random
 import sys
-import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.calibrate_ode_sindy_development import (
-    DATA_SEEDS, SYSTEMS, TEMPLATE_SYSTEMS, digest, evaluate_job, rank_candidates, write,
+from kd.benchmark_identity import file_digest  # noqa: E402
+from kd.benchmark_store import read_json  # noqa: E402
+from scripts._calibration import digest, run_worker, run_trial, write  # noqa: E402
+from scripts.calibrate_ode_sindy_development import (  # noqa: E402
+    DATA_SEEDS, SYSTEMS, TEMPLATE_SYSTEMS, rank_candidates, worker,
 )
 
 METHODS = ("gplearn", "pyoperon", "pysr", "sisso")
@@ -62,23 +63,6 @@ def candidate_settings(model):
         {"label": f"candidate_{index:02d}", "parameters": grid[index]}
         for index in indices
     ]
-
-
-def worker(job_path):
-    from kd.benchmark_execution import PhaseClock
-
-    job = json.loads(job_path.read_text(encoding="utf-8"))
-    clock = PhaseClock(job_path.parent / "phase.json",
-                       started=float(os.environ["KD_BENCHMARK_STARTED"]), policy=job["policy"])
-    try:
-        with clock:
-            result = evaluate_job(job)
-    except Exception as exc:
-        traceback.print_exc()
-        result = {"status": "error", "targets": [],
-                  "error": f"{type(exc).__name__}: {exc}"}
-    result.update(clock.times())
-    write(job_path.parent / "worker_result.json", result)
 
 
 def prepare(output: Path, models=METHODS, probe_seconds=30):
@@ -136,7 +120,7 @@ def prepare(output: Path, models=METHODS, probe_seconds=30):
         "resources": slot_policy("cpu", cpus=cpus[:4], memory_limit_mb=8192),
         "source_fingerprint": source_fingerprint(ROOT),
         "environment_fingerprint": environment_fingerprint(),
-        "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "script_sha256": file_digest(__file__),
     }
     output.mkdir(parents=True)
     write(output / "protocol.json", protocol)
@@ -146,15 +130,15 @@ def prepare(output: Path, models=METHODS, probe_seconds=30):
 
 
 def run(output: Path, models):
-    from kd.benchmark_execution import case_lock, execution_policy, supervise
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_identity import source_fingerprint
     from kd.benchmark_resources import slot_policy
 
     output = output.resolve()
-    protocol = json.loads((output / "protocol.json").read_text(encoding="utf-8"))
+    protocol = read_json(output / "protocol.json")
     if list(models) != protocol["models"]:
         raise ValueError("Run models must match the immutable protocol")
-    if hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != protocol["script_sha256"]:
+    if file_digest(__file__) != protocol["script_sha256"]:
         raise ValueError("Calibration script changed after protocol preparation")
     if source_fingerprint(ROOT)["sha256"] != protocol["source_fingerprint"]["sha256"]:
         raise ValueError("Source fingerprint changed after protocol preparation")
@@ -164,7 +148,7 @@ def run(output: Path, models):
     probe_path = output / "probe_summary.json"
     if not probe_path.is_file():
         raise ValueError("Run bounded per-method ODE probes before calibration")
-    probe_rows = json.loads(probe_path.read_text(encoding="utf-8")).get("checks", {})
+    probe_rows = read_json(probe_path).get("checks", {})
     if set(probe_rows) != set(models) or any(row.get("status") != "ok" for row in probe_rows.values()):
         raise ValueError("Every method's ODE probe must return at least one finite RHS")
     resource = slot_policy("cpu", cpus=sorted(os.sched_getaffinity(0))[:4], memory_limit_mb=8192)
@@ -178,36 +162,12 @@ def run(output: Path, models):
         job = {"case": case, "model": model, "candidate_index": index,
                "system": system, "data_seed": data_seed, "fit_seed": fit_seed,
                "stage": stage, "policy": policy}
-        directory = output / "trials" / digest(job)
-        directory.mkdir(parents=True, exist_ok=True)
-        terminal = directory / "result.json"
-        with case_lock(directory):
-            if terminal.exists():
-                return json.loads(terminal.read_text(encoding="utf-8"))
-            if (directory / "worker.json").exists():
-                raise RuntimeError(f"Interrupted worker requires explicit audit: {directory}")
-            write(directory / "job.json", job)
-            outcome = supervise(
-                [sys.executable, str(Path(__file__).resolve()), "--worker", str(directory / "job.json")],
-                cwd=directory, log_path=directory / "run.log", phase_path=directory / "phase.json",
-                policy=policy, device="cpu", model=model)
-            if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-                result = {"status": "resource_limit" if outcome["resource_limit"] else
-                          "timeout" if outcome["timeout_phase"] else "error"}
-            elif (directory / "worker_result.json").exists():
-                result = json.loads((directory / "worker_result.json").read_text(encoding="utf-8"))
-            else:
-                result = {"status": "error", "error": "Missing worker result"}
-            result.update(model=model, candidate_index=index, system=system,
-                          data_seed=data_seed, fit_seed=fit_seed, stage=stage,
-                          trial_id=directory.name, supervision=outcome)
-            write(terminal, result)
-            print(f"{model} {stage} c{index} {system} data={data_seed} fit={fit_seed}: "
-                  f"{result['status']}", flush=True)
-            return result
+        fields = dict(model=model, candidate_index=index, system=system,
+                      data_seed=data_seed, fit_seed=fit_seed, stage=stage)
+        return run_trial(output / "trials" / digest(job), __file__, job, "cpu", fields)
 
     for model in models:
-        rows = []
+        screen_ranking = []
         for stage in ("screen", "confirm"):
             spec = protocol[stage]
             if stage == "screen":
@@ -219,7 +179,6 @@ def run(output: Path, models):
                     indices, spec["systems"], stage_pairs[stage]):
                 row = trial(model, index, system, data_seed, fit_seed, stage)
                 current.append(row)
-                rows.append(row)
                 write(output / f"{model}_{stage}_progress.json", {
                     "completed_jobs": len(current), "rankings": rank_candidates(
                         current, protocol["candidate_settings"][model], protocol["systems"])})
@@ -248,13 +207,13 @@ def run(output: Path, models):
                                data_seed, fit_seed))
         ranking_path = output / f"{model}_screen_ranking.json"
         if ranking_path.exists():
-            selected = json.loads(ranking_path.read_text(encoding="utf-8"))[:2]
+            selected = read_json(ranking_path)[:2]
             for candidate, system, (data_seed, fit_seed) in itertools.product(
                     [row["candidate_index"] for row in selected],
                     protocol["confirm"]["systems"], stage_pairs["confirm"]):
                 expected_keys.add((model, "confirm", candidate, system, data_seed, fit_seed))
     trials = [p for p in (output / "trials").glob("*") if (p / "job.json").exists()]
-    results = [json.loads((p / "result.json").read_text()) for p in trials if (p / "result.json").exists()]
+    results = [read_json(p / "result.json") for p in trials if (p / "result.json").exists()]
     keys = [(r["model"], r["stage"], r["candidate_index"], r["system"],
              r["data_seed"], r["fit_seed"]) for r in results]
     actual_keys = set(keys)
@@ -275,15 +234,15 @@ def run(output: Path, models):
 
 def probe(output: Path, models):
     import numpy as np
-    from kd.benchmark_execution import execution_policy, supervise
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_identity import source_fingerprint
     from kd.benchmark_resources import slot_policy
 
     output = output.resolve()
-    protocol = json.loads((output / "protocol.json").read_text(encoding="utf-8"))
+    protocol = read_json(output / "protocol.json")
     if list(models) != protocol["models"]:
         raise ValueError("Probe models must match the immutable protocol")
-    if hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != protocol["script_sha256"]:
+    if file_digest(__file__) != protocol["script_sha256"]:
         raise ValueError("Calibration script changed after protocol preparation")
     if source_fingerprint(ROOT)["sha256"] != protocol["source_fingerprint"]["sha256"]:
         raise ValueError("Source fingerprint changed after protocol preparation")
@@ -301,26 +260,13 @@ def probe(output: Path, models):
         job = {"case": case, "model": model, "candidate_index": 0,
                "system": "oscillator", "data_seed": DATA_SEEDS[0], "fit_seed": 0,
                "stage": "probe", "policy": policy}
-        directory = output / "probes" / digest(job)
-        directory.mkdir(parents=True, exist_ok=True)
-        write(directory / "job.json", job)
-        outcome = supervise(
-            [sys.executable, str(Path(__file__).resolve()), "--worker", str(directory / "job.json")],
-            cwd=directory, log_path=directory / "run.log", phase_path=directory / "phase.json",
-            policy=policy, device="cpu", model=model)
-        if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-            result = {"status": "resource_limit" if outcome["resource_limit"] else
-                      "timeout" if outcome["timeout_phase"] else "error"}
-        elif (directory / "worker_result.json").exists():
-            result = json.loads((directory / "worker_result.json").read_text(encoding="utf-8"))
-        else:
-            result = {"status": "error", "error": "Missing probe worker result"}
+        result = run_worker(output / "probes" / digest(job), __file__, job, "cpu",
+                            missing="Missing probe worker result")
         good = [target for target in result.get("targets", [])
                 if target.get("status") == "ok" and target.get("test_nrmse") is not None
                 and np.isfinite(target["test_nrmse"])]
         result.update(status="ok" if good else "error", valid_rhs=len(good),
-                      model=model, system="oscillator", probe_seconds=probe_seconds,
-                      supervision=outcome)
+                      model=model, system="oscillator", probe_seconds=probe_seconds)
         checks[model] = result
         write(output / "probe_summary.json", {"checks": checks, "formal_run_ready": False})
     if set(checks) != set(models) or any(row["status"] != "ok" for row in checks.values()):

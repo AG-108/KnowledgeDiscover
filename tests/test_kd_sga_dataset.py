@@ -112,3 +112,25 @@ def test_sga_rejects_one_failed_regression_without_aborting_population(monkeypat
     loss, coefficients = pde.evaluate_mse(equation, context)
     assert loss == np.inf and context.numerical_rejections == 1
     assert coefficients.shape == (2, 1)
+
+
+@pytest.mark.parametrize("problem_name", ["burgers", "kdv", "chafee-infante"])
+def test_named_dataset_uses_only_supplied_training_block(monkeypatch, problem_name):
+    from kd.dataset import GridPDEDataset
+    from kd.model.sga.sgapde.config import SolverConfig
+
+    def forbidden_load(self, filename):
+        pytest.fail(f"Dataset mode read built-in full-field data: {filename}")
+
+    monkeypatch.setattr(SolverConfig, "_find_data_file", forbidden_load)
+    x, t = np.linspace(-1, 1, 13), np.linspace(0, .2, 11)
+    field = x[:, None]**2 + t[None, :]
+    dataset = GridPDEDataset(problem_name, None, None, 0., x=x, t=t, usol=field, legacy=True)
+    model = KD_SGA(sga_run=1).fit_dataset(
+        dataset, problem_name=problem_name,
+        context_cls=DummyContext, solver_cls=DummySolver,
+    )
+    np.testing.assert_array_equal(model.config_.u, field)
+    np.testing.assert_array_equal(model.config_.x, x)
+    np.testing.assert_array_equal(model.config_.t, t)
+    assert model.config_.right_side == "right_side = ut"

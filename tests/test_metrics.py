@@ -113,10 +113,22 @@ def test_information_criteria_accumulate_across_update_calls():
 
 
 def test_aic_and_bic_are_abstract_base_instances_rejected():
-    # AIC/BIC/ParsimonyInformationCriterion all require model-complexity
-    # info that only makes sense per fitted model, so the shared
-    # _InformationCriterionBase must not be directly usable.
+    # AIC and BIC share an abstract parameter-count base.
     from kd.metrics import _InformationCriterionBase
 
     with pytest.raises(TypeError):
         _InformationCriterionBase()
+
+
+@pytest.mark.parametrize("metric", [MSE(), AIC(2), BIC(2), AdditiveParsimonyScore(2)])
+def test_weighted_batches_share_one_error_accumulator(metric):
+    from kd.metrics import MetaMetricsError
+
+    metric.update([1, 2], [0, 10], [2, 0])
+    metric.update([3], [1], [1])
+    # Weighted SSE = 2*1 + 0*64 + 1*4, sum of weights = 3.
+    streaming = metric.compute()
+    assert streaming == pytest.approx(metric([1, 1, 3], [0, 0, 1]))
+    metric.reset()
+    with pytest.raises(MetaMetricsError):
+        metric.compute()

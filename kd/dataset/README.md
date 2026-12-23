@@ -22,7 +22,7 @@ kd/dataset/
     ├── pyqg/                             # two NetCDF closure runs
     ├── solid/                            # DIF, strain/stress, hardening and rubber
     ├── symbolicgpt/{configs,experiments}/ # generation settings; no observation corpus
-    ├── tlc/<family>/                     # field CSVs
+    ├── chromatography/                   # measured TLC and column chromatography workbooks
     ├── vgs/                              # four gravity-current fields
     ├── wave_breaking/WaveBreaking.pkl
     └── wdwake/                           # U/V observations

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import itertools
 import json
 import os
@@ -19,22 +18,15 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from kd.benchmark_identity import file_digest  # noqa: E402
+from kd.benchmark_store import read_json  # noqa: E402
+from scripts._calibration import digest, run_trial, write  # noqa: E402
+
 METHODS = ("sindy", "pysindy")
 SYSTEMS = ("oscillator", "population", "chaotic", "brusselator", "rational_development")
 TEMPLATE_SYSTEMS = SYSTEMS[:-1]
 GRAMMAR = ("add", "sub", "mul", "div", "sin", "cos", "exp", "log", "sqrt")
 DATA_SEEDS = (61729, 61730, 61731)
-
-
-def write(path: Path, value):
-    from kd.benchmark_execution import atomic_json
-    from run_benchmark import _json_safe
-
-    atomic_json(path, _json_safe(value))
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:20]
 
 
 def candidate_settings(model):
@@ -114,7 +106,7 @@ def rank_candidates(rows, candidates, systems):
 def worker(job_path: Path):
     from kd.benchmark_execution import PhaseClock
 
-    job = json.loads(job_path.read_text(encoding="utf-8"))
+    job = read_json(job_path)
     clock = PhaseClock(job_path.parent / "phase.json",
                        started=float(os.environ["KD_BENCHMARK_STARTED"]),
                        policy=job["policy"])
@@ -250,7 +242,7 @@ def prepare(output: Path, models=METHODS):
     for case in by_model.values():
         case["run_params"].update(test_size=0.25, max_train_samples=None)
     output.mkdir(parents=True)
-    script_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    script_hash = file_digest(__file__)
     protocol = {
         "purpose": "ODE candidate-library and parameter development selection",
         "formal_run_ready": False,
@@ -287,15 +279,14 @@ def prepare(output: Path, models=METHODS):
 
 
 def run(output: Path, models):
-    import numpy as np
-    from kd.benchmark_execution import execution_policy, supervise, case_lock
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_resources import slot_policy
 
     output = output.resolve()
-    protocol = json.loads((output / "protocol.json").read_text(encoding="utf-8"))
+    protocol = read_json(output / "protocol.json")
     if set(models) != set(protocol["models"]):
         raise ValueError("Run models must match the immutable protocol")
-    if hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != protocol["script_sha256"]:
+    if file_digest(__file__) != protocol["script_sha256"]:
         raise ValueError("Calibration script changed after protocol creation")
     policy_cpu = slot_policy("cpu", cpus=sorted(os.sched_getaffinity(0))[:4], memory_limit_mb=8192)
 
@@ -308,33 +299,9 @@ def run(output: Path, models):
         job = {"case": case, "model": model, "candidate_index": index,
                "system": system, "data_seed": data_seed, "fit_seed": fit_seed,
                "stage": stage, "policy": policy}
-        directory = output / "trials" / digest(job)
-        directory.mkdir(parents=True, exist_ok=True)
-        terminal = directory / "result.json"
-        with case_lock(directory):
-            if terminal.exists():
-                return json.loads(terminal.read_text(encoding="utf-8"))
-            if (directory / "worker.json").exists():
-                raise RuntimeError(f"Interrupted worker requires explicit recovery: {directory}")
-            write(directory / "job.json", job)
-            outcome = supervise(
-                [sys.executable, str(Path(__file__).resolve()), "--worker", str(directory / "job.json")],
-                cwd=directory, log_path=directory / "run.log", phase_path=directory / "phase.json",
-                policy=policy, device="cpu", model=model,
-            )
-            if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-                result = {"status": "resource_limit" if outcome["resource_limit"] else
-                          "timeout" if outcome["timeout_phase"] else "error"}
-            elif (directory / "worker_result.json").exists():
-                result = json.loads((directory / "worker_result.json").read_text(encoding="utf-8"))
-            else:
-                result = {"status": "error", "error": "Missing worker result"}
-            result.update(model=model, candidate_index=index, system=system,
-                          data_seed=data_seed, fit_seed=fit_seed, stage=stage,
-                          supervision=outcome, trial_id=directory.name)
-            write(terminal, result)
-            print(f"{model} {stage} c{index} {system} data={data_seed} fit={fit_seed}: {result['status']}", flush=True)
-            return result
+        fields = dict(model=model, candidate_index=index, system=system,
+                      data_seed=data_seed, fit_seed=fit_seed, stage=stage)
+        return run_trial(output / "trials" / digest(job), __file__, job, "cpu", fields)
 
     def rank(rows, model):
         return rank_candidates(rows, protocol["candidate_settings"][model], protocol["systems"])

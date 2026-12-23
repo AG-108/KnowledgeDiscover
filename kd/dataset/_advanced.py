@@ -75,26 +75,7 @@ EVOLUTION_SPECS = {
     },
 }
 
-TLC_STEADY_FILES = {
-    "tlc_steady_ns2d": "ns/ns2d.csv",
-    "tlc_steady_ns_0_obstacle": "ns/ns_0_obstacle.csv",
-    "tlc_steady_ns_4_obstacle": "ns/ns_4_obstacle.csv",
-    "tlc_steady_lid_driven": "others/lid_driven.csv",
-    "tlc_steady_poisson1_cg_data": "poisson/poisson1_cg_data.csv",
-    "tlc_steady_poisson_3d": "poisson/poisson_3d.csv",
-    "tlc_steady_poisson_boltzmann2d": "poisson/poisson_boltzmann2d.csv",
-    "tlc_steady_poisson_classic": "poisson/poisson_classic.csv",
-    "tlc_steady_poisson_manyarea": "poisson/poisson_manyarea.csv",
-}
 STEADY_SPECS = {
-    **{
-        name: {
-            "path": "data/tlc/" + path,
-            "geometry_status": "source_blocked",
-            "reason": "Valid-domain mask, holes and interface labels are not supplied",
-        }
-        for name, path in TLC_STEADY_FILES.items()
-    },
     "laplace_disk": {
         "path": "data/eqgpt/Possion_equation/Possion_x_y.xlsx",
         "reference": "u_xx+u_yy",
@@ -102,13 +83,15 @@ STEADY_SPECS = {
     },
     "laplace_smile": {
         "path": "data/eqgpt/Laplacian_smile/Laplacian_smile.xlsx",
-        "geometry_status": "source_blocked",
-        "reason": "Validity of exterior zero/string samples and smile mask is unknown",
+        "reference": "u_xx+u_yy",
+        "sha256": "91bdb63683ae2b58d0b0f5c4ad0862365417ab88003f26adc38c578e751c1229",
+        "geometry_status": "source_declared_masked_observations",
     },
     "poisson_eitech": {
         "path": "data/eqgpt/Laplacian_EITech/Laplacian_EITech.xlsx",
-        "geometry_status": "source_blocked",
-        "reason": "EITech mask and exterior sample semantics are unknown; +1 is source-declared",
+        "reference": "u_xx+u_yy+1",
+        "sha256": "bee4840843c27fe14572a031204d290bc03dd7bf122715277555da70e40a7629",
+        "geometry_status": "source_declared_masked_observations",
     },
 }
 
@@ -116,12 +99,7 @@ STEADY_SPECS = {
 def declared_targets(name):
     """Asset contracts available even if the file is missing."""
     if name in STEADY_SPECS:
-        ns = name.startswith("tlc_steady_ns") or name == "tlc_steady_lid_driven"
-        return (
-            [EquationTarget(f"momentum_{f}", f, 0, "implicit") for f in ("u", "v")]
-            if ns
-            else [EquationTarget("implicit_relation", time_order=0, kind="implicit")]
-        )
+        return [EquationTarget("implicit_relation", time_order=0, kind="implicit")]
     if name in EVOLUTION_SPECS:
         spec = EVOLUTION_SPECS[name]
         return (
@@ -129,11 +107,8 @@ def declared_targets(name):
             if name == "implicit_mixed"
             else [EquationTarget("u_" + "t" * spec["order"], time_order=spec["order"])]
         )
-    if name in {"tlc_burgers2d", "tlc_ns_long", "wdwake"}:
+    if name == "wdwake":
         return [EquationTarget(f"{f}_t", f) for f in ("u", "v")]
-    if name == "tlc_wave_darcy":
-        # This declaration is a blocked capability requirement, not verified order.
-        return [EquationTarget("wave_relation", time_order=0, kind="implicit")]
     return [EquationTarget("u_t")]
 
 
@@ -212,56 +187,45 @@ def load_evolution(name):
 def load_steady(name):
     spec = STEADY_SPECS[name]
     path = ROOT / spec["path"]
-    parameters = {}
     geometry = None
-    if path.suffix == ".csv":
-        frame = pd.read_csv(path)
-        coordinates = ["X", "Y"] + (["Z"] if "Z" in frame else [])
-        ns = name.startswith("tlc_steady_ns") or name == "tlc_steady_lid_driven"
-        fields = ["u", "v", "p"] if ns else ["u"]
-        if name == "tlc_steady_lid_driven":
-            columns = ["u @ Re=100", "v @ Re=100", "p @ Re=100"]
-            parameters = {"Re": 100}
-        else:
-            columns = ["u (m/s)", "v (m/s)", "p (Pa)"] if ns else ["u (1)"]
-        expected = set(coordinates + columns)
-        if set(frame.columns) != expected:
-            raise ValueError(
-                f"Unrecognized steady columns {list(frame.columns)}; expected {sorted(expected)}"
-            )
-        points = frame[coordinates].to_numpy(dtype=float)
-        values = frame[columns].to_numpy(dtype=float)
+    observation_mask = None
+    if spec.get("sha256") and hashlib.sha256(path.read_bytes()).hexdigest() != spec["sha256"]:
+        raise ValueError("source_blocked: source-declared mask asset SHA256 changed")
+    frame = pd.read_excel(path)
+    if frame.shape[1] != (5 if name == "laplace_disk" else 3):
+        raise ValueError("Steady XLSX source column count changed")
+    numeric = frame.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    if name in {"laplace_smile", "poisson_eitech"}:
+        from ._masked_observations import masked_cartesian_observations
+        points, values, geometry, observation_mask = masked_cartesian_observations(frame)
+        fields = ["u"]
+    elif not np.isfinite(numeric).all():
+        raise ValueError(
+            "source_blocked: nonnumeric/exterior samples need a source validity mask"
+        )
     else:
-        frame = pd.read_excel(path)
-        if frame.shape[1] != (5 if name == "laplace_disk" else 3):
-            raise ValueError("Steady XLSX source column count changed")
-        numeric = frame.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-        if not np.isfinite(numeric).all():
-            raise ValueError(
-                "source_blocked: nonnumeric/exterior samples need a source validity mask"
-            )
         points, values, fields = numeric[:, :2], numeric[:, -1:], ["u"]
-        if name == "laplace_disk":
-            radii, theta = numeric[:, 2], numeric[:, 3]
-            if not (
-                np.allclose(points[:, 0], radii * np.cos(theta), atol=1e-10)
-                and np.allclose(points[:, 1], radii * np.sin(theta), atol=1e-10)
-            ):
-                raise ValueError("Polar Cartesian coordinates disagree")
-            # Retained observations start at .0001, source prose says .001.
-            # Guard the actual observed annulus; do not fill its unobserved center.
-            geometry = {
-                "kind": "annulus",
-                "verified": True,
-                "center": [0.0, 0.0],
-                "inner_radius": float(radii.min()),
-                "outer_radius": float(radii.max()),
-                "evidence": "explicit per-row radius/theta and source disk description",
-                "source_inner_radius_discrepancy": {
-                    "description": 0.001,
-                    "observations": float(radii.min()),
-                },
-            }
+    if name == "laplace_disk":
+        radii, theta = numeric[:, 2], numeric[:, 3]
+        if not (
+            np.allclose(points[:, 0], radii * np.cos(theta), atol=1e-10)
+            and np.allclose(points[:, 1], radii * np.sin(theta), atol=1e-10)
+        ):
+            raise ValueError("Polar Cartesian coordinates disagree")
+        # Retained observations start at .0001, source prose says .001.
+        # Guard the actual observed annulus; do not fill its unobserved center.
+        geometry = {
+            "kind": "annulus",
+            "verified": True,
+            "center": [0.0, 0.0],
+            "inner_radius": float(radii.min()),
+            "outer_radius": float(radii.max()),
+            "evidence": "explicit per-row radius/theta and source disk description",
+            "source_inner_radius_discrepancy": {
+                "description": 0.001,
+                "observations": float(radii.min()),
+            },
+        }
     if not np.isfinite(points).all() or not np.isfinite(values).all():
         raise ValueError("Nonfinite steady observations")
     # Polar angle endpoints can produce coordinate duplicates. Only exact identical
@@ -274,13 +238,25 @@ def load_steady(name):
             raise ValueError("Duplicate coordinates have conflicting field observations")
         points, values = unique, values[first]
     card = metadata(name, spec)
+    if observation_mask is not None:
+        card.update(
+            observation_mask=observation_mask,
+            observation_protocol_version="source-masked-cartesian-v1",
+            source_status="upstream_byte_verified",
+            source_evidence={
+                "url": "https://github.com/woshixuhao/EqGPT/blob/dc35fc0ac860ff224293f01d2a62204042095127/code/surrogate_model.py#L99-L140",
+                "code_sha256": "c72b1e90d0d76ce901953c82d92b8ca453f920eb0a4c5b8850264004407bf6a4",
+                "scope": "Author maps Indeterminate to missing and guards surrounding cells; this adapter uses a conservative rectangle guard and retains original float64 coordinates/values",
+                "asset_sha256": spec["sha256"],
+            },
+        )
     card.update(
-        known_parameters=parameters,
+        known_parameters={},
         duplicate_rows=duplicates,
         geometry_status=spec["geometry_status"],
         source_blocker=spec.get("reason"),
-        pressure_gauge="gradient_only; constant shifts equivalent" if len(fields) == 3 else None,
-        known_constraints=["u_x+v_y=0; not a discovery achievement"] if len(fields) == 3 else [],
+        pressure_gauge=None,
+        known_constraints=[],
     )
     return SteadyPDEDataset(
         name,

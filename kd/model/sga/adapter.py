@@ -44,6 +44,25 @@ class SGADataAdapter:
         }
 
 
+def evaluate_reference_subtree(tree, depth, index, context):
+    """Evaluate the existing SGA subtree with the bound spatial derivatives."""
+    from kd.model.pde_reference_expression import Term, evaluate
+
+    operators = {"+": "add", "-": "sub", "*": "mul", "/": "div",
+                 "d": "diff", "d^2": "diff2", "^2": "n2", "^3": "n3"}
+
+    def convert(level, position):
+        node = tree[level][position]
+        if not node.child_num:
+            return Term("constant", constant=0.0) if node.name == "0" else Term(node.name)
+        return Term(operators[node.name], tuple(convert(level + 1, node.child_st + offset)
+                                                for offset in range(node.child_num)))
+
+    with np.errstate(all="ignore"):
+        value = evaluate(convert(depth, index), context.u, context.x, context.reference_spatial)
+    return np.broadcast_to(value, context.u.shape)
+
+
 def symbolic_rhs(default_names, trees, coefficients):
     """Export fitted SGA coefficients and spatial tree operators as an RHS.
 

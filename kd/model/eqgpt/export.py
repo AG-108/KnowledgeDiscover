@@ -81,3 +81,29 @@ def fit_evolution_rhs(sentence, words2value):
             'rhs_coefficients': rhs_coefficients.tolist(), 'rank': int(rank),
             'finite_rows': int(len(design)), 'total_rows': int(len(values[0])),
             'coefficient_source': 'native_reward_surrogate_least_squares'}
+
+
+def export_pinn_evolution(sentence, refinement):
+    """Export the fixed refined structure with its final PINN coefficients."""
+    from .pinn import structure_groups
+    groups = structure_groups(sentence)
+    if groups[0] != [('ut', '*')]:
+        raise ValueError('Explicit EqGPT PINN export requires standalone u_t')
+    coefficients = refinement['coefficients']
+    if coefficients is None or len(coefficients) != len(groups) - 1:
+        raise ValueError('No completed EqGPT PINN coefficient update')
+    expressions = []
+    for group in groups[1:]:
+        expression = sp.Integer(1)
+        for word, operation in group:
+            if word not in EVOLUTION_TERMS:
+                raise ValueError('Term outside declared explicit EqGPT grammar: ' + word)
+            term = sp.sympify(EVOLUTION_TERMS[word])
+            expression = expression / term if operation == '/' else expression * term
+        expressions.append(expression)
+    rhs = sp.Add(*[sp.Float(float(c), 17) * term for c, term in zip(coefficients, expressions)])
+    return dict(expression=str(rhs), rhs_terms=list(map(str, expressions)),
+                rhs_coefficients=coefficients, rank=refinement['rank'],
+                finite_rows=refinement['n_observations'], total_rows=refinement['n_observations'],
+                coefficient_source='pinn_' + refinement['coefficient_solver'],
+                refinement_version=refinement['version'], epochs_completed=refinement['epochs_completed'])

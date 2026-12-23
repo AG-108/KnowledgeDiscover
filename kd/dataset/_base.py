@@ -3,7 +3,6 @@ Base IO code for all datasets
 """
 
 import ast
-import csv
 import itertools
 import logging
 import os
@@ -49,138 +48,15 @@ _function_map = {
 }
 
 
-def _convert_data_dataframe(data, target, feature_names, target_names, sparse_data=False):
-    # If the data is not sparse, create a regular DataFrame for features.
-    if not sparse_data:
-        data_df = pd.DataFrame(data, columns=feature_names, copy=False)
-    else:
-        # If the data is sparse, create a sparse DataFrame for features.
-        data_df = pd.DataFrame.sparse.from_spmatrix(data, columns=feature_names)
-
-    # Create a DataFrame for the target variable with appropriate column names.
-    target_df = pd.DataFrame(target, columns=target_names)
-
-    # Concatenate the data and target DataFrames along columns (axis=1) to create a combined DataFrame.
-    combined_df = pd.concat([data_df, target_df], axis=1)
-
-    # Separate the feature columns (X) and the target columns (y) from the combined DataFrame.
-    X = combined_df[feature_names]
-    y = combined_df[target_names]
-
-    # If there is only one target variable (i.e., y has only one column), simplify y to a 1D Series.
-    if y.shape[1] == 1:
-        y = y.iloc[:, 0]
-
-    # Return the combined DataFrame, features (X), and target (y).
-    return combined_df, X, y
-
-
-def load_csv_data(
-    data_file_path: str, encoding: str = "utf-8", has_header: bool = True
-) -> np.ndarray:
-    """
-    Reads a CSV file and returns the data as a NumPy array, automatically determining whether there is a header.
-
-    Depending on the value of `has_header`, the function either skips the first row (if it is a header)
-    or includes it as data.
-
-    Args:
-        data_file_path (str): The path to the CSV file.
-        encoding (str): The file encoding, default is 'utf-8'.
-        has_header (bool): Whether the CSV file contains a header row, default is True.
-
-    Returns:
-        np.ndarray: A NumPy array containing the data. If `has_header` is True, the first row will be excluded.
-
-    Example:
-        >>> data = load_csv_data('example.csv')
-        >>> print(data)
-        [[25. 85.]
-         [22. 90.]
-         [23. 88.]]
-    """
-    # Create a Path object for the file path
-    data_path = Path(data_file_path)
-
-    # Open the CSV file and read the data
-    with data_path.open("r", encoding=encoding) as f:
-        data = csv.reader(f)
-
-        # Read all rows from the CSV
-        rows = list(data)
-
-        if has_header:
-            # Exclude the header row from the numeric data.
-            data_rows = rows[1:]
-        else:
-            # If no header, use all rows as data
-            data_rows = rows
-
-        # Convert the data into a NumPy array
-        data_array = np.array(
-            data_rows, dtype=np.float32
-        )  # Assuming the data is numeric; handle further conversions if needed
-
-    return data_array
-
-
 def load_mat_file(file_path: str) -> Dict[str, Any]:
-    """
-    Parses a .mat file (MATLAB format) and returns its content as a Python dictionary.
-    Supports both older .mat files (MATLAB 5) and newer ones (MATLAB 7.3 or HDF5 format).
-
-    Args:
-        file_path (str): The path to the .mat file to be loaded.
-
-    Returns:
-        Dict[str, Any]: A dictionary where keys are variable names and values are corresponding data arrays.
-
-    Raises:
-        ValueError: If the file format is not supported or if there's an error in reading the file.
-    """
-    data_path = Path(file_path)
-    # Attempt to load the file as a standard .mat (MATLAB 5) file using scipy.io
+    """Load a SciPy-readable MAT file without MATLAB metadata."""
     try:
-        # Try loading with scipy (for MATLAB version 5 and below)
-        mat_data = sio.loadmat(data_path)
-        # Remove MATLAB-specific metadata (keys like __header__, __version__, __globals__)
-        mat_data_clean = {key: value for key, value in mat_data.items() if not key.startswith("__")}
-        return mat_data_clean
+        data = sio.loadmat(Path(file_path))
     except NotImplementedError:
-        # This error will occur if scipy cannot handle the file (e.g., MATLAB version > 7.3)
         raise ValueError(
             "The .mat file is of an unsupported format (likely version 7.3 or higher)."
         )
-
-
-def load_numpy_data(file_path: str) -> Union[np.ndarray, dict]:
-    """
-    Loads NumPy data from a `.npy` or `.npz` file and returns it as a NumPy array or a dictionary (for `.npz` files).
-
-    Args:
-        file_path (str): The path to the `.npy` or `.npz` file.
-
-    Returns:
-        np.ndarray or dict: If the file is a `.npy` file, a NumPy array is returned.
-                             If the file is a `.npz` file, a dictionary of arrays is returned.
-
-    Example:
-        >>> data = load_numpy_data('data.npy')
-        >>> print(data)
-        [1. 2. 3. 4.]
-
-        >>> data = load_numpy_data('data.npz')
-        >>> print(data['arr_0'])
-        [1. 2. 3. 4.]
-    """
-    if file_path.endswith(".npy"):
-        # Load a single NumPy array from a .npy file
-        return np.load(file_path)
-    elif file_path.endswith(".npz"):
-        # Load a NumPy compressed archive (.npz) and return as a dictionary of arrays
-        return np.load(file_path)
-    else:
-        raise ValueError(f"Unsupported file format: {file_path}")
+    return {key: value for key, value in data.items() if not key.startswith("__")}
 
 
 _TIME_COL_RE = re.compile(
@@ -210,7 +86,10 @@ def load_csv_tlc(
     encoding: Optional[str] = None,
     grid_if_cartesian: bool = False,
 ) -> Union[Dict[str, Any], "ScatterPDEDataset", "GridPDEDataset"]:
-    """Load time-stamped observations, optionally restoring exact Cartesian grids."""
+    """Read a generic timestamped field CSV, optionally restoring an exact Cartesian grid.
+
+    The historical function name is kept for callers of this format parser.
+    """
     df = pd.read_csv(csv_path, encoding=encoding)
 
     if df.shape[1] < 2:
@@ -377,131 +256,33 @@ def load_wake_equation(data_dir: str, file_names: List[str]):
     )
 
 
-class BaseDataLoader(ABC):
-    """
-    Abstract base class defining the interface for data loaders.
-    """
-
-    @abstractmethod
-    def load_data(self):
-        pass
-
-
-class PDEDataLoader(BaseDataLoader):
-    def __init__(self, data_dir: str):
-        """
-        Initializes the data loader.
-
-        :param data_dir: Directory where data files are stored.
-        """
-        self.data_dir = Path(data_dir)
-
-    def load_data(
-        self, equation_name: str = None, file: str = None
-    ) -> Union[np.ndarray, Dict[str, Any]]:
-        """
-        Loads PDE-related data from different file formats (CSV, MAT, NPY, NPZ).
-
-        :param equation_name: The equation name (file name prefix) if file path is not provided.
-        :param file: The full file path to load.
-        :return: The loaded data as a NumPy array or a dictionary.
-        :raises FileNotFoundError: If no matching data file is found.
-        :raises ValueError: If the file format is unsupported.
-        """
-        if file:
-            file_path = Path(file)
-            if not file_path.exists():
-                raise FileNotFoundError(f"Specified file does not exist: {file}")
-        elif equation_name:
-            file_path = self._find_file(equation_name)
-            if file_path is None:
-                raise FileNotFoundError(f"No data file found for equation: {equation_name}")
-        else:
-            raise ValueError("Either 'equation_name' or 'file' must be provided.")
-
-        # Load the file based on its extension
-        if file_path.suffix == ".csv":
-            return load_csv_data(str(file_path))
-        elif file_path.suffix == ".mat":
-            return load_mat_file(str(file_path))
-        elif file_path.suffix in [".npy", ".npz"]:
-            return load_numpy_data(str(file_path))
-        else:
-            raise ValueError(f"Unsupported file format: {file_path.suffix}")
-
-    def _find_file(self, equation_name: str) -> Union[Path, None]:
-        """
-        Searches for a file that matches the given equation name in the data directory.
-
-        :param equation_name: The equation name (file name prefix).
-        :return: The path to the matching file, or None if no file is found.
-        """
-        for ext in [".csv", ".mat", ".npy", ".npz"]:
-            file_path = self.data_dir / f"{equation_name}{ext}"
-            if file_path.exists():
-                return file_path
-        return None
+def _sample_count(n_samples, total):
+    """Convert a count or fractional sample size using nearest-integer rounding."""
+    if isinstance(n_samples, float):
+        if not 0 < n_samples < 1:
+            raise ValueError("If n_samples is float, it must be in (0,1).")
+        return int(round(total * n_samples))
+    return int(n_samples)
 
 
-class MetaBase(type):
-    """
-    Metaclass to enforce that subclasses implement required methods
-    and contain necessary attributes, ensuring a consistent interface.
-    """
-
-    required_methods = {"get_data"}
-    required_attributes = ("x", "t", "usol")
-
-    def __new__(cls, name, bases, dct):
-        """
-        Overrides class creation to enforce method and attribute requirements.
-        """
-
-        if not isinstance(cls.required_attributes, (set, list, tuple)):
-            raise TypeError(f"{name}.required_attributes must be a set, list, or tuple.")
-
-        # Ensure required methods are implemented
-        for method in cls.required_methods:
-            if method not in dct:
-                raise TypeError(f"{name} must implement the method: {method}")
-
-        # Ensure required attributes exist
-        for attr in cls.required_attributes:
-            if attr not in dct and not any(attr in base.__dict__ for base in bases):
-                raise TypeError(f'{name} must contain the attribute: "{attr}"')
-
-        return super().__new__(cls, name, bases, dct)
-
-
-class MetaData(metaclass=MetaBase):
-    """Base class to store metadata of a Partial Differential Equation (PDE) dataset."""
+class MetaData(ABC):
+    """Shared mapping access and dataset interface."""
 
     x = None
     t = None
     usol = None
 
     def __init__(self, info: Any):
-        """
-        Initialize the metadata for a PDE dataset.
-
-        :param info: Description of the equation.
-        """
         self.info = info
 
     def __getitem__(self, key: str) -> Any:
-        """
-        Allow dictionary-like access to attributes.
-        """
         if hasattr(self, key):
             return getattr(self, key)
         raise KeyError(f"Attribute '{key}' not found in {self.__class__.__name__}.")
 
     @abstractmethod
     def get_data(self) -> Dict[str, Any]:
-        """
-        Retrieve all PDE dataset information.
-        """
-        pass
+        """Return the dataset fields."""
 
 
 class GridPDEDataset(MetaData):
@@ -863,23 +644,8 @@ class GridPDEDataset(MetaData):
 
         if method == "random":
             flat_idx = np.random.choice(total_points, n_samples, replace=False)
-            multi_idx = np.unravel_index(flat_idx, field_shape)  # tuple length n_dims
-
-            pts_cols = []
-            for dim, v in enumerate(self._ordered_vars):
-                pts_cols.append(self.coords[v][multi_idx[dim]])
-            sampled_points = np.stack(pts_cols, axis=1)
-
-            if self.legacy:
-                sampled_u = self._usol[(0,) + multi_idx]  # (n,)
-                sampled_usol = sampled_u.reshape(-1, 1)  # (n,1)
-            else:
-                sampled_u = self._usol[(slice(None),) + multi_idx]  # (n_response, n)
-                sampled_usol = np.moveaxis(sampled_u, 0, 1)  # (n, n_response)
-
-            return sampled_points, sampled_usol
-
-        if method == "uniform":
+            multi_idx = np.unravel_index(flat_idx, field_shape)
+        elif method == "uniform":
             per_dim = int(round(n_samples ** (1.0 / n_dims)))
             per_dim = max(per_dim, 1)
 
@@ -890,26 +656,7 @@ class GridPDEDataset(MetaData):
 
             grids = np.meshgrid(*dim_indices, indexing="ij")
             multi_idx = tuple(g.reshape(-1) for g in grids)
-
-            pts_cols = []
-            for dim, v in enumerate(self._ordered_vars):
-                pts_cols.append(self.coords[v][multi_idx[dim]])
-            sampled_points = np.stack(pts_cols, axis=1)
-
-            if self.legacy:
-                sampled_u = self._usol[(0,) + multi_idx].reshape(-1, 1)  # (n,1)
-                sampled_usol = sampled_u
-            else:
-                sampled_u = self._usol[(slice(None),) + multi_idx]  # (n_response, n)
-                sampled_usol = np.moveaxis(sampled_u, 0, 1)  # (n, n_response)
-
-            if sampled_points.shape[0] > n_samples:
-                sampled_points = sampled_points[:n_samples]
-                sampled_usol = sampled_usol[:n_samples]
-
-            return sampled_points, sampled_usol
-
-        if method == "spline":
+        elif method == "spline":
             # Keep behavior consistent with old implementation: only 1D (x,t) and single response
             if len(self._ordered_vars) != 2 or (
                 len(self._spatial_vars) == 0 or self._spatial_vars[0] != "x"
@@ -937,7 +684,17 @@ class GridPDEDataset(MetaData):
             sampled_usol = np.asarray(usol_new).reshape(-1, 1)  # (n,1)
             return sampled_points, sampled_usol
 
-        raise ValueError(f"Unsupported sampling method: {method}")
+        else:
+            raise ValueError(f"Unsupported sampling method: {method}")
+
+        # Both index-based methods return one row per point, one column per response.
+        sampled_points = np.stack(
+            [self.coords[var][idx] for var, idx in zip(self._ordered_vars, multi_idx)], axis=1
+        )
+        sampled_usol = np.moveaxis(self._usol[(slice(None),) + multi_idx], 0, 1)
+        if method == "uniform" and len(sampled_points) > n_samples:
+            return sampled_points[:n_samples], sampled_usol[:n_samples]
+        return sampled_points, sampled_usol
 
     def plot_solution(self) -> None:
         """
@@ -946,29 +703,13 @@ class GridPDEDataset(MetaData):
           - legacy=False: only supported when n_response==1 and usol is (1, Nx, Nt)
         """
         if self.legacy:
-            U = self.usol  # (Nx, Nt)
-            if U.ndim != 2:
+            if self.usol.ndim != 2:
                 raise ValueError(
                     "plot_solution is only supported for 1D spatial datasets (2D usol) in legacy mode."
                 )
-            plt.figure(figsize=(8, 6))
-            plt.imshow(
-                U,
-                aspect="auto",
-                origin="lower",
-                extent=[self.t.min(), self.t.max(), self.x.min(), self.x.max()],
-            )
-            plt.colorbar(label="Solution u(x, t)")
-            plt.xlabel("Time (t)")
-            plt.ylabel("Space (x)")
-            plt.title(f"Solution of {self.equation_name}")
-            plt.show()
-            return
-
-        # non-legacy
-        if self.n_response != 1:
+        elif self.n_response != 1:
             raise ValueError("plot_solution only supports n_response=1 when legacy=False.")
-        if self._usol.ndim != 3:
+        elif self._usol.ndim != 3:
             raise ValueError(
                 "plot_solution is only supported for 1D spatial datasets (usol shape (1, Nx, Nt))."
             )
@@ -1280,12 +1021,7 @@ class ScatterPDEDataset(MetaData):
         T = self.n_times
         total = N * T
 
-        if isinstance(n_samples, float):
-            if not (0 < n_samples < 1):
-                raise ValueError("If n_samples is float, it must be in (0,1).")
-            n = int(round(total * n_samples))
-        else:
-            n = int(n_samples)
+        n = _sample_count(n_samples, total)
 
         if n <= 0:
             raise ValueError("n_samples must be positive.")
@@ -1554,12 +1290,7 @@ class ODEDataset(MetaData):
         all_t_idx = np.concatenate(all_t_idx)
 
         total = all_traj_idx.shape[0]
-        if isinstance(n_samples, float):
-            if not (0 < n_samples < 1):
-                raise ValueError("If n_samples is float, it must be in (0,1).")
-            n = int(round(total * n_samples))
-        else:
-            n = int(n_samples)
+        n = _sample_count(n_samples, total)
 
         if n <= 0:
             raise ValueError("n_samples must be positive.")
@@ -2019,12 +1750,7 @@ class TabularRegressionDataset(MetaData):
         rng = np.random.default_rng(seed)
         n_total = self.X.shape[0]
 
-        if isinstance(n_samples, float):
-            if not (0 < n_samples < 1):
-                raise ValueError("If n_samples is float, it must be in (0,1).")
-            n = int(round(n_total * n_samples))
-        else:
-            n = int(n_samples)
+        n = _sample_count(n_samples, n_total)
 
         if n <= 0 or n > n_total:
             raise ValueError(f"Requested {n} samples, but {n_total} available.")
@@ -2189,6 +1915,7 @@ def _load_ball_params(balls_txt_path: Path) -> Dict[str, Dict[str, float]]:
 def load_ball_drop_dataset(
     exclude: Tuple[str, ...] = ("Bowling Ball", "Volleyball"),
     include_params: bool = True,
+    *, root=None,
 ) -> "ODEDataset":
     """
     Load the falling-ball ODE discovery dataset from
@@ -2202,7 +1929,7 @@ def load_ball_drop_dataset(
     Resource: de Silva et al., "Discovery of Physics From Data: Universal Laws
     and Discrepancies", Frontiers in Artificial Intelligence (2020).
     """
-    base_dir = Path(__file__).resolve().parent / "data/ball_drop"
+    base_dir = (Path(root) if root is not None else Path(__file__).resolve().parent) / "data/ball_drop"
     xls_path = base_dir / "Ball_drops_data.xls"
     balls_txt_path = base_dir / "balls.txt"
 
@@ -2433,9 +2160,9 @@ def _parse_fortran_float(tok: str) -> float:
         raise
 
 
-def _resolve_cyt_case_dir(case: str) -> Path:
+def _resolve_cyt_case_dir(case: str, root=None) -> Path:
     case_dir_name = _CYT_CASE_ALIASES.get(case, case)
-    case_dir = Path(__file__).resolve().parent / "data/cyt" / case_dir_name
+    case_dir = (Path(root) if root is not None else Path(__file__).resolve().parent) / "data/cyt" / case_dir_name
     if not case_dir.exists():
         raise FileNotFoundError(
             f"CYT case not found: {case!r} (resolved to {case_dir}). "
@@ -2444,7 +2171,7 @@ def _resolve_cyt_case_dir(case: str) -> Path:
     return case_dir
 
 
-def load_cyt_flowfeature_raw(case: str) -> Dict[str, np.ndarray]:
+def load_cyt_flowfeature_raw(case: str, *, root=None) -> Dict[str, np.ndarray]:
     """
     Parse `FlowFeature.dat` for a CYT RANS-turbulence CFD case into a
     dict of {column_name: (N,) ndarray}, one entry per mesh cell.
@@ -2456,7 +2183,7 @@ def load_cyt_flowfeature_raw(case: str) -> Dict[str, np.ndarray]:
     `case` may be a full CYT case directory name (e.g.
     "FlatPlate_lk0.215andPplus") or a short alias ("flatplate", "naca0012").
     """
-    case_dir = _resolve_cyt_case_dir(case)
+    case_dir = _resolve_cyt_case_dir(case, root)
     file_path = case_dir / "FlowFeature.dat"
     if not file_path.exists():
         raise FileNotFoundError(f"FlowFeature.dat not found: {file_path}")
@@ -2485,6 +2212,7 @@ def load_cyt_dataset(
     case: str = "flatplate",
     target: str = "Mut",
     feature_columns: Optional[List[str]] = None,
+    *, root=None,
 ) -> "TabularRegressionDataset":
     """
     Load a CYT RANS turbulence-closure regression dataset.
@@ -2528,7 +2256,7 @@ def load_cyt_dataset(
     if not feats or len(set(feats)) != len(feats):
         raise ValueError("CYT input features must be nonempty and unique")
 
-    columns = load_cyt_flowfeature_raw(case)
+    columns = load_cyt_flowfeature_raw(case, root=root)
     X = np.column_stack([columns[feat] for feat in feats])
     y = columns[target]
 
@@ -2590,7 +2318,18 @@ def _parse_strain_rate_token(tok: str) -> float:
         raise ValueError(f"Cannot parse strain rate from filename token: {tok!r}")
 
 
-def load_solid_dif_dataset() -> "TabularRegressionDataset":
+def _solid_files(root, folder, extension):
+    base = Path(root) / "data/solid" if root is not None else _SOLID_DATA_DIR
+    directory = base / folder
+    if not directory.exists():
+        raise FileNotFoundError(f"{folder} directory not found: {directory}")
+    paths = sorted(directory.glob(f"*.{extension}"))
+    if not paths:
+        raise FileNotFoundError(f"No .{extension} files found in {directory}")
+    return paths
+
+
+def load_solid_dif_dataset(*, root=None) -> "TabularRegressionDataset":
     """
     Load the Dynamic-Increase-Factor (DIF) vs strain-rate dataset from
     `data/solid/data_DIF/*.xlsx` (63 files, one
@@ -2606,14 +2345,7 @@ def load_solid_dif_dataset() -> "TabularRegressionDataset":
     Resource: "Beyond empirical models: Discovering constitutive laws in
     solids with graph-based equation discovery".
     """
-    data_dir = _SOLID_DATA_DIR / "data_DIF"
-    if not data_dir.exists():
-        raise FileNotFoundError(f"data_DIF directory not found: {data_dir}")
-
-    file_paths = sorted(data_dir.glob("*.xlsx"))
-    if len(file_paths) == 0:
-        raise FileNotFoundError(f"No .xlsx files found in {data_dir}")
-
+    file_paths = _solid_files(root, "data_DIF", "xlsx")
     X_rows = []
     y_rows = []
     groups = []
@@ -2652,7 +2384,7 @@ def load_solid_dif_dataset() -> "TabularRegressionDataset":
     )
 
 
-def load_solid_strain_stress_dataset() -> "TabularRegressionDataset":
+def load_solid_strain_stress_dataset(*, root=None) -> "TabularRegressionDataset":
     """
     Load the strain-hardening dataset from
     `data/solid/data_strain_stress/*.xlsx` (64
@@ -2666,14 +2398,7 @@ def load_solid_strain_stress_dataset() -> "TabularRegressionDataset":
     Resource: "Beyond empirical models: Discovering constitutive laws in
     solids with graph-based equation discovery".
     """
-    data_dir = _SOLID_DATA_DIR / "data_strain_stress"
-    if not data_dir.exists():
-        raise FileNotFoundError(f"data_strain_stress directory not found: {data_dir}")
-
-    file_paths = sorted(data_dir.glob("*.xlsx"))
-    if len(file_paths) == 0:
-        raise FileNotFoundError(f"No .xlsx files found in {data_dir}")
-
+    file_paths = _solid_files(root, "data_strain_stress", "xlsx")
     X_rows = []
     y_rows = []
     groups = []
@@ -2717,7 +2442,7 @@ def load_solid_strain_stress_dataset() -> "TabularRegressionDataset":
     )
 
 
-def load_solid_hardening_dataset() -> "TabularRegressionDataset":
+def load_solid_hardening_dataset(*, root=None) -> "TabularRegressionDataset":
     """
     Load the pre-combined strain-hardening + strain-rate-effect dataset from
     `data/solid/saved_data_hardening_strain_rate/*.pkl`
@@ -2733,14 +2458,7 @@ def load_solid_hardening_dataset() -> "TabularRegressionDataset":
     Resource: "Beyond empirical models: Discovering constitutive laws in
     solids with graph-based equation discovery".
     """
-    data_dir = _SOLID_DATA_DIR / "saved_data_hardening_strain_rate"
-    if not data_dir.exists():
-        raise FileNotFoundError(f"saved_data_hardening_strain_rate directory not found: {data_dir}")
-
-    file_paths = sorted(data_dir.glob("*.pkl"))
-    if len(file_paths) == 0:
-        raise FileNotFoundError(f"No .pkl files found in {data_dir}")
-
+    file_paths = _solid_files(root, "saved_data_hardening_strain_rate", "pkl")
     X_rows = []
     y_rows = []
     groups = []

@@ -115,7 +115,8 @@ def test_runner_bridge_scores_fixed_model_and_never_uses_heldout_labels_for_fit(
         train=lambda **kwargs:dict(program=p,expression='rounded native display',r=.9))
     monkeypatch.setattr(runner,'_new_model',lambda *args:model)
     X=np.array([[1.,2.],[2.,1.],[3.,4.]])
-    problem=dict(X_train=X,y_train=X@np.array(p.w),X_test=X+1,y_test=(X+1)@np.array(p.w),variable_names=['a','b'])
+    problem = dict(X_train=X, y_train=X @ np.array(p.w), X_test=X+1,
+                   y_test=(X+1) @ np.array(p.w), variable_names=['a','b'], metadata={})
     case=dict(dataset='analytic_development',run_params={'dscv_epochs':1})
     first=runner._train_dscv_regression(problem,case,{})
     second=runner._train_dscv_regression({**problem,'y_test':problem['y_test']+10},case,{})

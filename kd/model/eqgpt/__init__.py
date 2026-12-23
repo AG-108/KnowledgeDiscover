@@ -10,10 +10,10 @@ whose optional data subset is stored at `kd/dataset/data/eqgpt/` in this project
     "PDEGPT: Learning from Math handbooks for Partial Differential
     Equation Discovery" (https://www.nature.com/articles/s41467-025-65114-2)
 
-This subpackage covers the first three stages of the original pipeline
-(GPT pretraining -> surrogate network -> reward-guided structure search).
-The fourth stage (PINN-based coefficient refinement, a separate ~750-line
-module in the original repo) is not covered here.
+This subpackage covers GPT pretraining, the surrogate, reward-guided structure
+search, and opt-in post-search PINN coefficient refinement (pinn.py). Historical
+configurations retain the three-stage default. The fourth stage distinguishes
+the paper's least squares from the official script's TLS-SVD coefficients.
 """
 
 from .gpt import GPT, set_device

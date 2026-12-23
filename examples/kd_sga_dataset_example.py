@@ -2,7 +2,7 @@
 
 from _common import bootstrap_project_root
 
-project_root = bootstrap_project_root()
+bootstrap_project_root()
 
 from kd.dataset import load_pde_grid
 from kd.model.kd_sga import KD_SGA

@@ -127,6 +127,12 @@ class Tree: #对应于pde中的一个term
                         self.tree[depth][parent.child_st + j] = new_node #替换成变异的节点
                     else: # 非叶子节点
                         if num_child == 1:
+                            # An ablation can leave only the current unary operator.
+                            # Keep this node and still visit its child on the next level.
+                            if len(context.OP1) == 1 and context.OP1[0, 0] == temp:
+                                next_cnt += num_child
+                                idx_this_depth += 1
+                                continue
                             node = context.OP1[np.random.randint(0, len(context.OP1))]
                             while node[0] == temp:  # 避免重复
                                 node = context.OP1[np.random.randint(0, len(context.OP1))]

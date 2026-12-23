@@ -108,7 +108,13 @@ def evaluate_mse(a_pde, context, is_term=False):
                                 pdb.set_trace()
                                 tree_list[-i][j].cache = tree_list[-i][j].var
 
-                            tree_list[-i][j].cache = tree_list[-i][j].cache(child1.cache, tmp, what_is_denominator)
+                            if getattr(context, "reference_spatial", None) is not None:
+                                from kd.model.sga.adapter import evaluate_reference_subtree
+
+                                tree_list[-i][j].cache = evaluate_reference_subtree(
+                                    tree_list, max_depth - i, j, context)
+                            else:
+                                tree_list[-i][j].cache = tree_list[-i][j].cache(child1.cache, tmp, what_is_denominator)
 
                         else:
                             if isfunction(child1.cache) or isfunction(child2.cache):

@@ -1,7 +1,6 @@
 """Export asset hashes, provenance, availability and dataset mappings; no downloads."""
 
 import argparse
-import hashlib
 import json
 import sys
 from collections import Counter, defaultdict
@@ -10,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from kd.benchmark_identity import file_digest  # noqa: E402
 from kd.dataset._metadata import pending_datasets  # noqa: E402
 
 SUFFIXES = {
@@ -35,14 +35,6 @@ SUFFIXES = {
     ".data-00000-of-00001",
 }
 SOURCE_ROOT = ROOT / "kd/dataset"
-
-
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _origin(relative):
@@ -113,7 +105,7 @@ def asset_manifest(*, root=SOURCE_ROOT, expected=None):
         assets[relative] = {
             "path": relative,
             "bytes": path.stat().st_size,
-            "sha256": digest(path),
+            "sha256": file_digest(path),
             "availability": "local_available",
             "source": _origin(relative),
             "role": role,
@@ -178,7 +170,7 @@ def asset_manifest(*, root=SOURCE_ROOT, expected=None):
     for path in sorted((ROOT/"kd/model/eqgpt/data").glob("*")):
         if path.is_file():
             related.append({"path":path.relative_to(ROOT).as_posix(),"bytes":path.stat().st_size,
-                "sha256":digest(path),"role":"training_asset","availability":"local_available",
+                "sha256":file_digest(path),"role":"training_asset","availability":"local_available",
                 "license_status":"unknown","revision":None,
                 "evidence":"kd/model/eqgpt/vocab.py uses these resources"})
     return {

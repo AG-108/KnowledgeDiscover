@@ -5,10 +5,11 @@ import gc
 import importlib
 import io
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 from kd.benchmark_capabilities import failure_status, validate_pde
+from kd.benchmark_sampling import requires_clean_field
 from kd.dataset._equations import targets
 
 
@@ -24,7 +25,13 @@ def _runtime(runner, model, params):
                 raise FileNotFoundError(f"Required {model} method asset missing: {relative}")
             assets[relative] = file_digest(path)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            if model in {"e2e", "sisso"}:
+            if model == "sisso":
+                # Supervised fitting resolves these wrapper-only switches before
+                # construction. Availability has no dataset grammar to resolve.
+                native_params = {key: value for key, value in params.items()
+                                 if key not in {"use_dataset_function_set", "search_space_policy"}}
+                runner._new_model(model, native_params).check_available()
+            elif model == "e2e":
                 runner._new_model(model, params).check_available()
             elif model in {"physo", "pysindy"}:
                 importlib.import_module(model)
@@ -43,7 +50,14 @@ def check(cases, *, runner, excluded=None, progress=False, mode="sample", check_
         raise ValueError("Compatibility mode must be sample or full")
     grouped, runtime, runtime_keys = {}, {}, {}
     for case in cases:
-        key = (case["dataset"], case["seed"], json.dumps(case["dataset_params"], sort_keys=True))
+        # Distinct frozen fields can share the dataset name, fit seed and loader parameters.
+        inputs = {k: case[k] for k in ("dataset_params", "hcg_instance", "sampling_intervention",
+                                      "differentiation_intervention", "noise_intervention") if k in case}
+        inputs["hcg"] = bool(case.get("hcg_fold"))
+        if requires_clean_field(case):
+            inputs["field"] = {k: case.get(k) for k in ("model", "batch", "clean_field",
+                                                       "approved_input_sha256", "run_params")}
+        key = (case["dataset"], case["seed"], json.dumps(inputs, sort_keys=True))
         grouped.setdefault(key, []).append(case)
         variant = (case["model"], json.dumps(case["model_params"], sort_keys=True))
         if variant not in runtime_keys:

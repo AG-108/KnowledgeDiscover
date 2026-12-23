@@ -9,6 +9,7 @@ The module supports both regular grids data (RegularData) and sparse sampling da
 """
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -142,15 +143,15 @@ class RegularData(BaseDataHandler):
         Raises:
             ValueError: If dataset is not supported.
         """
-        folder_name = "./kd/data_file"
+        data_dir = Path(__file__).resolve().parent / "dataset" / "data"
         if self.source == "chafee-infante":  # 301*200
-            u = np.load(f"{folder_name}/chafee_infante_CI.npy")
-            x = np.load(f"{folder_name}/chafee_infante_x.npy").reshape(-1, 1)
-            t = np.load(f"{folder_name}/chafee_infante_t.npy").reshape(-1, 1)
+            u = np.load(data_dir / "chafee_infante_CI.npy")
+            x = np.load(data_dir / "chafee_infante_x.npy").reshape(-1, 1)
+            t = np.load(data_dir / "chafee_infante_t.npy").ravel()
             self.sym_true = "add,add,u1,n3,u1,diff2,u1,x1"
 
         elif self.source == "Burgers":
-            data = scio.loadmat(f"{folder_name}/burgers.mat")
+            data = scio.loadmat(data_dir / "burgers.mat")
             u = data.get("usol")
             x = np.squeeze(data.get("x")).reshape(-1, 1)
             t = np.squeeze(data.get("t").reshape(-1, 1))
@@ -159,10 +160,8 @@ class RegularData(BaseDataHandler):
         elif self.source == "Kdv":
             data = scio.loadmat("./discover/task/pde/data_new/Kdv.mat")
             u = data.get("uu")
-            n, m = u.shape  # 512x201
             x = np.squeeze(data.get("x")).reshape(-1, 1)
             t = np.squeeze(data.get("tt").reshape(-1, 1))
-            dt = t[1] - t[0]
             self.sym_true = "add,mul,u1,diff,u1,x1,diff3,u1,x1"
         else:
             raise NotImplementedError("Dataset not implemented")

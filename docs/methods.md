@@ -14,7 +14,7 @@ only the paper's method name. Budget and fairness rules are in
 | `dscv` | SR, ODE, PDE | DISCOVER adapter | CPU only; all six historical SR full runs timed out |
 | `spr` | PDE | DISCOVER/SPR with PINN (CUDA) | Search part runs on CPU |
 | `sga` | PDE | SGA with SolverConfig presets | SVD nonconvergence on newly admitted grids |
-| `dlga`, `deepmod`, `eqgpt`, `pdenet` | PDE | Neural derivative / surrogate methods (CUDA) | EqGPT omits the original final PINN refinement; PDE-Net accepts only 2D grids |
+| `dlga`, `deepmod`, `eqgpt`, `pdenet` | PDE | Neural derivative / surrogate methods (CUDA) | EqGPT has opt-in PINN refinement pending cloud admission; PDE-Net accepts only 2D grids |
 | `pdefind` | PDE | Thresholded least squares wrapper | Not STRidge |
 | `weakform` | PDE | Independent scalar-1D WSINDy-PDE (see below) | Not the full upstream feature set |
 | `sindy` | ODE, PDE | Native polynomial-library STLSQ | Cannot represent sine or rational terms |
@@ -141,10 +141,9 @@ training only. Current engineering coverage and source boundaries are recorded i
 
 | Method group | Compatible PDE inputs |
 | --- | --- |
-| DSCV, SPR, SGA, DLGA, DeepMoD, PDE-FIND, WSINDy, EqGPT, SINDy, PySINDy | 18 scalar 1D regular-grid names: the previous 13 plus `tlc_burgers1d`, `heat`, `allen_cahn`, `convection_diffusion`, `burgers_sine`; SGA has known fitting failures |
-| PDE-Net | Rectangular/anisotropic grids supported with verified periodic endpoint-excluded boundaries; retained WDwake/TLC lack that evidence |
-| pdefind_nd | 两份恢复的 TLC 2D 网格及 Burgers2D/Wave/KG、二维 advection_diffusion；两个 parametric 数据需配置相应空间/时间坐标基，见[接入说明](data.md#a3a4-参数方程与二维对流扩散2026-10-16)；有已验证几何时支持守护散点导数 |
-| Source blocked | 六份保留的 TLC 散点缺几何/界面证据 |
+| DSCV, SPR, SGA, DLGA, DeepMoD, PDE-FIND, WSINDy, EqGPT, SINDy, PySINDy | 17 scalar 1D regular-grid names: the previous 13 plus `heat`, `allen_cahn`, `convection_diffusion`, `burgers_sine`; SGA has known fitting failures |
+| PDE-Net | Rectangular/anisotropic grids supported with verified periodic endpoint-excluded boundaries; WDwake lacks that evidence |
+| pdefind_nd | Burgers2D/Wave/KG、二维 advection_diffusion；两个 parametric 数据需配置相应空间/时间坐标基，见[接入说明](data.md#a3a4-参数方程与二维对流扩散2026-10-16)；有已验证几何时支持守护散点导数 |
 
 SR and ODE input preparation admits their registered method groups; this does not
 establish scientific validity or successful fitting. Under `domain-v4`, CYT uses
@@ -415,3 +414,37 @@ protected算子数值语义保留，未经验证的严格符号表达式不导�
 允许纯x1/x2项；PDE约束默认保留。这改变SR/ODE候选准入，是显式适配，
 不能标作未修改原实现。128项服务器回归已通过；新短程SR/ODE探针结果尚待读取。
 源码、测试和科学限制见[开发准备](benchmark_preparation.md#parallel)。
+
+## EqGPT PINN refinement (9 November 2026)
+
+The user authorized adding the paper's fourth stage. The new `pinn_refine=true`
+variant warms the existing surrogate on the same training observations, with
+500 Adam epochs (lr0.001), data/PDE weights1/0.01 and coefficients regressed each
+epoch. It shares the original fit deadline with GPT pretraining, surrogate fitting
+and structure search. It does not receive benchmark test observations or reference
+coefficients. Historical configurations default to `pinn_refine=false` and keep
+their original identities.
+
+The paper describes least squares and the single best structure. The pinned
+[official script](https://github.com/woshixuhao/EqGPT/blob/dc35fc0ac860ff224293f01d2a62204042095127/code/PINN_optimization.py)
+uses normalized TLS-SVD coefficients and sequentially refines its top three
+structures. The new proposed benchmark variant follows the paper with
+`pinn_coefficient_solver=lstsq` and one fixed best structure; `tls_svd` is explicit
+and never selected from test scores. This addition retains the existing explicit
+1D grammar and earlier adapter differences; it is not full paper reproduction.
+
+Implementation checks:22new PINN tests plus18relevant existing tests passed;
+two separate500epoch fixed-structure engineering checks completed; one official
+TLS-SVD epoch matched coefficients, loss and network parameters exactly. These
+are local checks. Current-container full-pipeline qualification and formal runs
+remain unexecuted. Old no-PINN results are not evidence for this new variant.
+Details, commands, hashes and limits: [implementation report](../results/planning/eqgpt_pinn_20261109/report.md).
+
+
+## 2026-11-10: E2E identity and new development tuning
+
+The `e2e` key identifies Kamienny et al., *End-to-End Symbolic Regression with Transformers* (NeurIPS 2022), implemented by the official facebookresearch/symbolicregression adapter and model1.pt; see https://arxiv.org/abs/2204.10532. The actually selected frozen ODE configuration uses 10 trees, max_input_points=200, stop_refinement_after=1 and rescale=false. The default/full example's 100-tree setting above does not describe that selected configuration. The observed `NoRef` labels describe the returned candidates, not proof that all refinement alternatives were disabled.
+
+This model has completed fitting and finite prediction in development. The current ODE admission blocker is a crash/hang in the shared SymPy algebraic-equality evaluator. A different model would not repair that shared evaluator. The proposed guarded evaluator remains a separate, unactivated scoring version. The user authorizes a replacement if native execution truly remains unavailable; any replacement gets its own method identity and admission evidence, preserving old E2E records. NeSymReS (ICML 2021) is a documented fallback, not a deployed/validated replacement; its pretrained configuration and high-dimensional coverage need separate verification.
+
+The user requested new tuning for pdefind_nd, EqGPT-PINN, Green-DSO and the finite-basis diagnostic. A separate development_stage31 batch freezes four candidates per method, new synthetic/GP development inputs and at most 96 fits, then waits for the original stage30 queue. It does not tune on formal responses or automatically rerun formal terminals. ND and Green-DSO operator vocabularies and the EqGPT vocabulary/OLS/PINN loss weights remain fixed. Green-Basis varies the original diagnostic degree0..3 capacity family. Selection after prior formal exposure is explicitly exploratory; confirmation instances are also used for development selection. Exact configurations, boundaries and actual status are recorded in results/planning/finetune_20261110/report.md.

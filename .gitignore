@@ -52,6 +52,8 @@ nosetests.xml
 # Local configuration, credentials and private operational notes
 /.local/
 /STATUS.md
+/docs/history/
+/*[0-9].[0-9]*-[0-9]*.pdf
 /docs/reports/
 # Research planning, results write-ups and qualification material stay local (2026-10-20)
 /docs/paper/
@@ -128,7 +130,6 @@ tmp_physo*
 /kd/dataset/data/pyqg/
 /kd/dataset/data/solid/
 /kd/dataset/data/symbolicgpt/
-/kd/dataset/data/tlc/
 /kd/dataset/data/vgs/
 /kd/dataset/data/wave_breaking/
 /kd/dataset/data/wdwake/

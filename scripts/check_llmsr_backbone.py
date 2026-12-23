@@ -14,7 +14,6 @@ program parsing and BFGS constant fitting) on a synthetic problem.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -26,6 +25,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from kd.benchmark_identity import file_digest  # noqa: E402
 from kd.model.kd_llmsr import DEFAULT_BACKBONE, KD_LLMSR  # noqa: E402
 
 # Architecture of meta-llama/Llama-3.1-8B-Instruct (config.json on the Hub).
@@ -76,14 +76,7 @@ def check_files(model_path, compute_sha256=False):
         "weight_bytes": sum(item.stat().st_size for item in present),
     }
     if compute_sha256:
-        hashes = {}
-        for item in present:
-            digest = hashlib.sha256()
-            with item.open("rb") as stream:
-                for block in iter(lambda: stream.read(1 << 24), b""):
-                    digest.update(block)
-            hashes[item.name] = digest.hexdigest()
-        report["sha256"] = hashes
+        report["sha256"] = {item.name: file_digest(item) for item in present}
     return report
 
 

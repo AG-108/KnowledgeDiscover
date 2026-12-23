@@ -287,7 +287,8 @@ class PINN_model:
             program_pde[i].switch_tokens()
         if last:
             # self.pinn_epoch *=3
-            best_loss = 1e8
+            best_loss = float('inf')
+            last_improvement = 0
 
         logging.info(f"coef:{coef}")
         if local_sample:
@@ -300,22 +301,35 @@ class PINN_model:
             for i in range(pde_num):
                 pde_loss = torch.tensor([0]).to(loss_mse)
                 loss_res = pinn_loss(self,  program_pde[i], self.x_f, self.t_f, program_pde[i].w, self.extra_gradient)
-                if torch.isnan(loss_res):
-                    logging.info("nan")
-                    loss_res=torch.tensor([0]).to(loss_mse)
+                if not torch.isfinite(loss_res).all():
+                    raise FloatingPointError("SPR PINN global residual is non-finite")
                 self.writer.add_scalar(f"pinn/pinn_loss_{i}",loss_res.item(),epoch)
                 pde_loss = pde_loss+loss_res
 
             #local samling based on observations    
                 if local_sample:
                     loss_res2= pinn_loss(self, program_pde[i], self.x_local, self.t_local, program_pde[i].w, extra_gradient=self.extra_gradient)
+                    if not torch.isfinite(loss_res2).all():
+                        raise FloatingPointError("SPR PINN local residual is non-finite")
                     self.writer.add_scalar(f"pinn/local_pinn_loss_{i}",loss_res2.item(),epoch)
                     pde_loss+=loss_res2
                 
                 
             loss = coef*(pde_loss)+loss_mse  #delete res3
+            if not torch.isfinite(loss).all():
+                raise FloatingPointError("SPR PINN total loss is non-finite")
             loss.backward()
+            for name, parameter in self.nn.named_parameters():
+                if parameter.grad is not None and not torch.isfinite(parameter.grad).all():
+                    raise FloatingPointError(f"SPR PINN gradient is non-finite: {name}")
             self.optimizer.step()
+            for name, parameter in self.nn.named_parameters():
+                if not torch.isfinite(parameter).all():
+                    raise FloatingPointError(f"SPR PINN parameter is non-finite: {name}")
+            for parameter_state in self.optimizer.state.values():
+                for name, value in parameter_state.items():
+                    if torch.is_tensor(value) and not torch.isfinite(value).all():
+                        raise FloatingPointError(f"SPR PINN optimizer state is non-finite: {name}")
             
             if (epoch+1)%10==0:
                 logging.info(f"epoch: {epoch+1}, mse: {loss_mse.item()}, pde_loss:{pde_loss.item()}, total_loss:{loss.item()}")

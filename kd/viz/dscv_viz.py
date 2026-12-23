@@ -19,8 +19,6 @@ def plot_expression_tree(model, output_dir: str = None):
         plt.axis("off")
         plt.show()
         plt.close()
-    else:
-        pass
 
 
 def plot_density(model, epoches=None, output_dir: str = None):
@@ -77,40 +75,26 @@ def plot_evolution(model, figsize=(10, 6)):
 
         ax.set_xlabel("Iteration Count")
         ax.set_ylabel("Reward Value")
-        ax.grids(True, linestyle="--", alpha=0.5)
+        ax.grid(True, linestyle="--", alpha=0.5)
         ax.legend(loc="best", frameon=False)
 
         plt.show()
 
-        plt.close()
+        plt.close(fig)
+        return fig
 
 
 # Internal numerical helpers.
 def _finite_difference(y, x, order=1):
     """Approximate a derivative with centered finite differences."""
-    if len(y.shape) > 1:
-        y = y.flatten()
-    if len(x.shape) > 1:
-        x = x.flatten()
+    if order not in (1, 2, 3, 4):
+        raise ValueError(f"只支持1-4阶导数, 但请求了 {order} 阶")
+    x = x.ravel()
     dx = x[1] - x[0]
-    if order == 1:
-        return np.gradient(y, dx, edge_order=2)
-    elif order == 2:
-        return np.gradient(np.gradient(y, dx, edge_order=2), dx, edge_order=2)
-    elif order == 3:
-        return np.gradient(
-            np.gradient(np.gradient(y, dx, edge_order=2), dx, edge_order=2), dx, edge_order=2
-        )
-    elif order == 4:
-        return np.gradient(
-            np.gradient(
-                np.gradient(np.gradient(y, dx, edge_order=2), dx, edge_order=2), dx, edge_order=2
-            ),
-            dx,
-            edge_order=2,
-        )
-    else:
-        raise ValueError("只支持1-4阶导数, 但请求了 {order} 阶")
+    result = y.ravel()
+    for _ in range(order):
+        result = np.gradient(result, dx, edge_order=2)
+    return result
 
 
 def _evaluate_term_recursively(node, u_snapshot, x_coords):
@@ -142,15 +126,8 @@ def _evaluate_term_recursively(node, u_snapshot, x_coords):
     elif op_name == "div":
         return child_values[0] / (child_values[1] + 1e-8)
 
-    elif op_name == "n2":
-        return child_values[0] ** 2
-    elif op_name == "n3":
-        return child_values[0] ** 3
-    elif op_name == "n4":
-        return child_values[0] ** 4
-    elif op_name == "n5":
-        return child_values[0] ** 5
-
+    elif op_name in ("n2", "n3", "n4", "n5"):
+        return child_values[0] ** int(op_name[1])
     elif op_name == "inv":
         return 1.0 / (child_values[0] + 1e-8)
     elif op_name == "neg":
@@ -163,14 +140,8 @@ def _evaluate_term_recursively(node, u_snapshot, x_coords):
     elif op_name == "tan":
         return np.tan(child_values[0])
 
-    elif op_name == "diff":
-        return _finite_difference(child_values[0], x_coords, order=1)
-    elif op_name == "diff2":
-        return _finite_difference(child_values[0], x_coords, order=2)
-    elif op_name == "diff3":
-        return _finite_difference(child_values[0], x_coords, order=3)
-    elif op_name == "diff4":
-        return _finite_difference(child_values[0], x_coords, order=4)
+    elif op_name in ("diff", "diff2", "diff3", "diff4"):
+        return _finite_difference(child_values[0], x_coords, order=int(op_name[4:] or 1))
     else:
         raise ValueError(f"未知的操作: {op_name}")
 
@@ -198,7 +169,6 @@ def _calculate_pde_fields(model, best_program):
     if not np.isfinite(Theta_final).all():
         print("\n[计算警告]: 发现的方程包含数值不稳定的项")
         print("  后续的可视化可能会失败或显示不正确")
-        # return None
 
     # Reconstruct the right-hand side and physical residual.
     if Theta_final.shape[1] == len(w_best) - 1:
@@ -225,36 +195,48 @@ def _calculate_pde_fields(model, best_program):
 
 def plot_pde_residual_analysis(model, best_program, show_plot=True):
     """Plot the physical residual of a fitted DISCOVER program."""
-    # Share the same aligned field calculation across plots.
     fields = _calculate_pde_fields(model, best_program)
-
-    if show_plot:
-        physical_residual = fields["residual"]
-        coords_for_plot = fields["coords"]
-
-        plt.figure(figsize=(12, 5))
-        plt.subplot(1, 2, 1)
-        sc = plt.scatter(
-            coords_for_plot[:, 1],
-            coords_for_plot[:, 0],
-            c=physical_residual,
-            cmap="coolwarm",
-            s=15,
-            alpha=0.8,
-        )
-        plt.colorbar(sc, label="Physical Residual ($u_t$ - RHS)")
-        plt.xlabel("Time (trimmed, index)")
-        plt.ylabel("Space")
-        plt.title("Spatiotemporal Distribution of Residuals")
-        plt.subplot(1, 2, 2)
-        plt.hist(physical_residual, bins=50, density=True, edgecolor="black", alpha=0.7)
-        plt.xlabel("Residual Value")
-        plt.ylabel("Probability Density")
-        plt.title("Residual Distribution")
-        plt.tight_layout()
-        plt.show()
-    else:
+    if not show_plot:
         return fields["residual"], fields["coords"]
+    _plot_residuals(fields, "Time (trimmed, index)", "Spatiotemporal Distribution of Residuals")
+
+
+def _plot_residuals(fields, time_label, title):
+    physical_residual = fields["residual"]
+    coords_for_plot = fields["coords"]
+    # Fail early if cached values no longer match sampled coordinates.
+    if coords_for_plot.shape[0] != len(physical_residual):
+        raise ValueError(
+            f"坐标点数量 ({coords_for_plot.shape[0]}) 与残差值数量 ({len(physical_residual)}) 不匹配。"
+        )
+
+    plt.figure(figsize=(12, 5))
+
+    # Plot the residual over space and time on the left.
+    plt.subplot(1, 2, 1)
+    # Coordinate column 0 is space and column 1 is time.
+    sc = plt.scatter(
+        coords_for_plot[:, 1],
+        coords_for_plot[:, 0],
+        c=physical_residual,
+        cmap="coolwarm",
+        s=15,
+        alpha=0.8,
+    )
+    plt.colorbar(sc, label="Physical Residual ($u_t$ - RHS)")
+    plt.xlabel(time_label)
+    plt.ylabel("Space")
+    plt.title(title)
+
+    # Plot the residual distribution on the right.
+    plt.subplot(1, 2, 2)
+    plt.hist(physical_residual, bins=50, density=True, edgecolor="black", alpha=0.7)
+    plt.xlabel("Residual Value")
+    plt.ylabel("Probability Density")
+    plt.title("Residual Distribution")
+
+    plt.tight_layout()
+    plt.show()
 
 
 def plot_field_comparison(model, best_program, show_plot=True):
@@ -302,20 +284,12 @@ def plot_field_comparison(model, best_program, show_plot=True):
 
 
 def plot_actual_vs_predicted(model, best_program):
-    """
-    Plots an "Actual vs. Predicted" scatter plot with a 45-degree reference line.
-
-    Args:
-        model: The trained KD_DSCV model instance.
-        best_program: The final Program object discovered by the model.
-    """
-    print("Generating 'Actual vs. Predicted' plot...")
-    # Call the helper function to get all computed fields
+    """Compare PDE predictions with the target time derivative."""
     fields = _calculate_pde_fields(model, best_program)
+    _plot_parity(fields["ut_grid"], fields["y_hat_grid"], "Actual vs. Predicted")
 
-    y_true = fields["ut_grid"]
-    y_pred = fields["y_hat_grid"]
 
+def _plot_parity(y_true, y_pred, title):
     plt.figure(figsize=(8, 8))
     plt.scatter(y_true, y_pred, alpha=0.3, s=10, label="Predicted Points")
 
@@ -328,7 +302,7 @@ def plot_actual_vs_predicted(model, best_program):
 
     plt.xlabel("True Values (Ground Truth, $u_t$)")
     plt.ylabel("Predicted Values (RHS)")
-    plt.title("Actual vs. Predicted")
+    plt.title(title)
     plt.legend()
     plt.grid(True)
     plt.axis("equal")
@@ -381,74 +355,14 @@ def _calculate_pinn_fields(model, best_program):
 def plot_spr_residual_analysis(model, best_program):
     """Plot residual diagnostics for sparse PINN samples."""
 
-    # Use the PINN-specific cache and sampled coordinates.
     fields = _calculate_pinn_fields(model, best_program)
-
-    physical_residual = fields["residual"]
-    coords_for_plot = fields["coords"]  # Coordinates are aligned as (space, time) rows.
-
-    # Fail early if cached values no longer match sampled coordinates.
-    if coords_for_plot.shape[0] != len(physical_residual):
-        raise ValueError(
-            f"坐标点数量 ({coords_for_plot.shape[0]}) 与残差值数量 ({len(physical_residual)}) 不匹配。"
-        )
-
-    plt.figure(figsize=(12, 5))
-
-    # Plot the residual over space and time on the left.
-    plt.subplot(1, 2, 1)
-    # Coordinate column 0 is space and column 1 is time.
-    sc = plt.scatter(
-        coords_for_plot[:, 1],
-        coords_for_plot[:, 0],
-        c=physical_residual,
-        cmap="coolwarm",
-        s=15,
-        alpha=0.8,
-    )
-    plt.colorbar(sc, label="Physical Residual ($u_t$ - RHS)")
-    plt.xlabel("Time")
-    plt.ylabel("Space")
-    plt.title("Spatiotemporal Distribution of Residuals (on meta-data points)")
-
-    # Plot the residual distribution on the right.
-    plt.subplot(1, 2, 2)
-    plt.hist(physical_residual, bins=50, density=True, edgecolor="black", alpha=0.7)
-    plt.xlabel("Residual Value")
-    plt.ylabel("Probability Density")
-    plt.title("Residual Distribution")
-
-    plt.tight_layout()
-    plt.show()
+    _plot_residuals(fields, "Time", "Spatiotemporal Distribution of Residuals (on meta-data points)")
 
 
 def plot_spr_actual_vs_predicted(model, best_program):
     """Plot PINN targets against reconstructed right-hand-side values."""
-    print("Generating 'Actual vs. Predicted' plot for PINN model...")
     fields = _calculate_pinn_fields(model, best_program)
-
-    y_true = fields["y_true"]
-    y_pred = fields["y_pred"]
-
-    plt.figure(figsize=(8, 8))
-    plt.scatter(y_true, y_pred, alpha=0.3, s=10, label="Predicted Points")
-
-    min_val = min(y_true.min(), y_pred.min())
-    max_val = max(y_true.max(), y_pred.max())
-    margin = 0.1 * (max_val - min_val) if (max_val - min_val) > 0 else 0.1
-    plot_limit = (min_val - margin, max_val + margin)
-
-    plt.plot(plot_limit, plot_limit, "r--", label="Perfect Prediction (y=x)")
-
-    plt.xlabel("True Values (Ground Truth, $u_t$)")
-    plt.ylabel("Predicted Values (RHS)")
-    plt.title("Actual vs. Predicted (for PINN model)")
-    plt.legend()
-    plt.grid(True)
-    plt.axis("equal")
-    plt.xlim(plot_limit)
-    plt.ylim(plot_limit)
-    plt.show()
+    _plot_parity(fields["y_true"], fields["y_pred"], "Actual vs. Predicted (for PINN model)")
 
 
 def plot_spr_field_comparison(model, best_program):

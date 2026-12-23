@@ -105,6 +105,14 @@ def _fit_tabular_library(model, X, names):
         model.feature_library, shifts_by_variable,
     )
     allowed = np.isfinite(theta).all(axis=0)
+    excluded = tuple(getattr(model, "exclude_terms", ()) or ())
+    if excluded:
+        # Beyond-Library ablation: every requested label must exist, so the
+        # ablation can never silently become a no-op.
+        missing = sorted(set(excluded) - set(labels))
+        if missing:
+            raise ValueError(f"excluded library terms are not in the declared library: {missing}")
+        allowed &= np.array([label not in excluded for label in labels])
     # Exclude an entire denominator family when training inputs approach its pole.
     # Keep every observation row and never inspect held-out values to choose terms.
     for j, shift, indices, _ in denominator_families:
@@ -114,17 +122,50 @@ def _fit_tabular_library(model, X, names):
                 and float(np.max(denominator)) >= -tolerance):
             allowed[indices] = False
     model.library_mask_ = allowed
+    model.excluded_features_ = [label for label, keep in zip(labels, allowed) if not keep]
+    active_labels = [label for label, keep in zip(labels, allowed) if keep]
+    model.added_prior_terms_ = ()
+    selected = theta[:, allowed]
+    # PySINDy shares the tabular library but has no prior intervention.
+    prior_terms = getattr(model, "prior_terms", ())
+    if prior_terms:
+        from kd.benchmark_prior import term_expression, term_values
+
+        known = {term_expression(label, names): label for label in active_labels if label != "1"}
+        columns, additional, preferred = [], [], []
+        for term in prior_terms:
+            parsed = term_expression(term, names)
+            label = known.get(parsed)
+            if label is None:
+                label = str(parsed)
+                if label in model.excluded_features_ or label in excluded:
+                    raise ValueError(f"Prior term conflicts with training exclusion: {label}")
+                columns.append(term_values(label, dict(zip(names, X.T, strict=True))))
+                known[parsed] = label
+                additional.append(label)
+            preferred.append(label)
+        model.added_prior_terms_ = tuple(additional)
+        model.resolved_prior_terms_ = tuple(preferred)
+        if columns:
+            selected = np.column_stack((selected, *columns))
+            active_labels.extend(additional)
     model.input_names_ = names
     model.rational_shifts_ = shifts_by_variable
-    model.excluded_features_ = [s for s, keep in zip(labels, allowed) if not keep]
     model.n_library_rows_ = len(X)
-    return theta[:, allowed], [s for s, keep in zip(labels, allowed) if keep]
+    return selected, active_labels
 
 
 def _predict_tabular_library(model, X):
     theta, _, _ = _tabular_library(X, model.input_names_, model.polynomial_degree,
         model.include_bias, model.feature_library, model.rational_shifts_)
-    return theta[:, model.library_mask_]
+    selected = theta[:, model.library_mask_]
+    if getattr(model, "added_prior_terms_", ()):
+        from kd.benchmark_prior import term_values
+
+        variables = dict(zip(model.input_names_, X.T, strict=True))
+        selected = np.column_stack((selected, *(term_values(term, variables)
+                                                for term in model.added_prior_terms_)))
+    return selected
 
 
 class SINDyModel:
@@ -145,6 +186,9 @@ class SINDyModel:
         stencil=7,
         debias=False,
         normalize_target=False,
+        exclude_terms=None,
+        prior_terms=None,
+        prior_threshold_scale=0.1,
     ):
         if polynomial_degree < 1:
             raise ValueError("polynomial_degree must be at least one")
@@ -163,11 +207,15 @@ class SINDyModel:
         self.library_kind, self.coordinate_terms = library_kind, coordinate_terms
         self.stencil, self.debias = stencil, debias
         self.normalize_target = normalize_target
+        self.exclude_terms = tuple(exclude_terms or ())
+        self.prior_terms = tuple(prior_terms or ())
+        self.prior_threshold_scale = prior_threshold_scale
 
     def fit_dataset(self, dataset):
         from kd.model.pde_library import grid_problem, normalized_stlsq
         theta, y, names = grid_problem(dataset, self.library_kind or "compact",
-                                      self.coordinate_terms, self.stencil)
+                                      self.coordinate_terms, self.stencil,
+                                      **({"exclude": self.exclude_terms} if self.exclude_terms else {}))
         self.coefficients_ = normalized_stlsq(theta, y, self.threshold, self.alpha, self.max_iter)
         self.feature_names_ = names
         self.best_expression_ = _format_expression(names, self.coefficients_)
@@ -192,8 +240,13 @@ class SINDyModel:
         coefficients = np.linalg.solve(gram + ridge, normalized.T @ y)
         active = np.ones(len(coefficients), dtype=bool)
         self.stop_reason_ = "budget_exhausted"
+        threshold = self.threshold
+        if self.prior_terms:
+            from kd.benchmark_prior import thresholds
+
+            threshold = thresholds(feature_names, threshold, self.resolved_prior_terms_, self.prior_threshold_scale)
         for _ in range(self.max_iter):
-            next_active = np.abs(coefficients) >= self.threshold
+            next_active = np.abs(coefficients) >= threshold
             if np.array_equal(next_active, active):
                 self.stop_reason_ = "converged"
                 break

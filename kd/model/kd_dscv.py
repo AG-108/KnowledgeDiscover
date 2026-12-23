@@ -148,7 +148,7 @@ class KD_DSCV(BaseRL):
                 )
         self.setup()
 
-    def import_dataset(self, dataset, *, sym_true=None, n_input_dim=None, dataset_name=None):
+    def import_dataset(self, dataset, *, sym_true=None, n_input_dim=None, dataset_name=None, derivatives=None):
         """Import a regular PDE grid through the DISCOVER adapter."""
 
         from kd.dataset import (
@@ -160,7 +160,8 @@ class KD_DSCV(BaseRL):
         if not isinstance(dataset, GridPDEDataset):
             raise TypeError("dataset must be a GridPDEDataset instance")
 
-        adapter = DSCVRegularAdapter(dataset, sym_true=sym_true, n_input_dim=n_input_dim)
+        adapter = DSCVRegularAdapter(dataset, sym_true=sym_true, n_input_dim=n_input_dim,
+                                     **({"derivatives": derivatives} if derivatives is not None else {}))
         self.data_class = adapter
 
         resolved_name = (
@@ -327,7 +328,17 @@ class KD_DSCV(BaseRL):
             self.config_task["function_set"] = self.operator
 
         assert self.data_class is not None, "Dataset should be made before setting task"
-        set_task(self.config_task, self.data_class.get_data())
+        data = self.data_class.get_data()
+        set_task(self.config_task, data)
+        if "reference_derivatives" in data:
+            from functools import partial
+
+            from .discover.stridge import unsafe_execute_with_reference
+
+            if self.config_task.get("use_torch") or self.config_task.get("protected"):
+                raise ValueError("Reference DISCOVER requires the selected ordinary NumPy grammar")
+            Program.execute_function = partial(
+                unsafe_execute_with_reference, derivatives=data["reference_derivatives"])
 
     def set_seeds(self, new_seed):
         """Set random seeds for reproducibility.

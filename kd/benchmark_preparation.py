@@ -5,6 +5,17 @@ import copy
 from kd.benchmark_execution import SkipCase
 
 
+def _copy_metadata(dataset, result):
+    """Keep both scalar adapter views and temporal slices independent of the source."""
+    for attr in (
+        "registry_name", "legacy_name", "sym_true", "rollout_metadata", "state_vars",
+        "protocol_metadata", "equation_targets", "geometry", "region_ids",
+    ):
+        if hasattr(dataset, attr):
+            setattr(result, attr, copy.deepcopy(getattr(dataset, attr)))
+    return result
+
+
 def prepare_pde(dataset, model_name):
     """Keep spatial/channel axes explicit; never silently flatten them."""
     import numpy as np
@@ -30,10 +41,7 @@ def prepare_pde(dataset, model_name):
         epi=dataset.epi,
         legacy=True,
     )
-    for attr in ("registry_name", "legacy_name", "sym_true", "rollout_metadata", "state_vars", "protocol_metadata", "equation_targets", "geometry", "region_ids"):
-        if hasattr(dataset, attr):
-            setattr(result, attr, copy.deepcopy(getattr(dataset, attr)))
-    return result
+    return _copy_metadata(dataset, result)
 
 
 def slice_pde_time(dataset, start, stop):
@@ -58,10 +66,7 @@ def slice_pde_time(dataset, start, stop):
         time_var=dataset.time_var,
         legacy=dataset.legacy,
     )
-    for attr in ("registry_name", "legacy_name", "sym_true", "rollout_metadata", "state_vars", "protocol_metadata", "equation_targets", "geometry", "region_ids"):
-        if hasattr(dataset, attr):
-            setattr(result, attr, copy.deepcopy(getattr(dataset, attr)))
-    return result
+    return _copy_metadata(dataset, result)
 
 
 def temporal_block_holdout(dataset, test_size):

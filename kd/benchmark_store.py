@@ -51,6 +51,23 @@ def verify_freeze(directory, *, allow_summary_update=False):
     return index
 
 
+def ode_score_fields(row, data):
+    """Fields added to one terminal row from the cached system score."""
+    metric = data["metrics"].get(row["instance"], {}).get(row["target"])
+    if metric is None:
+        metric = {
+            "ode_rollout_protocol_version": data.get("ode_rollout_protocol_version", "ode-rollout-v1"),
+            "equation_rollout_status": data.get("failure_status", "abstained_incomplete_system"),
+            "equation_rollout_nrmse": None,
+        }
+    return {
+        **metric,
+        "system_score_seconds": data["times"].get("score_seconds"),
+        "system_score_cpu_seconds": data["times"].get("cpu_seconds"),
+        "system_score_gpu_occupied_seconds": data["times"].get("gpu_occupied_seconds"),
+    }
+
+
 def validate_terminals(directory, manifest, rows):
     """Summary rows must be projections of first terminals plus cached scoring."""
     directory = Path(directory)
@@ -75,16 +92,7 @@ def validate_terminals(directory, manifest, rows):
                             preparation_gpu_occupied_seconds=preparation.get("gpu_occupied_seconds"))
         scoring = case_dir / "scoring/ode_rollout/result.json"
         if cases[key[0]]["task"] == "ode" and scoring.is_file():
-            data = read_json(scoring)
-            metric = data["metrics"].get(row["instance"], {}).get(row["target"])
-            if metric is None:
-                metric = {"ode_rollout_protocol_version": "ode-rollout-v1",
-                          "equation_rollout_status": data.get("failure_status", "abstained_incomplete_system"),
-                          "equation_rollout_nrmse": None}
-            expected.update(metric)
-            expected.update(system_score_seconds=data["times"].get("score_seconds"),
-                            system_score_cpu_seconds=data["times"].get("cpu_seconds"),
-                            system_score_gpu_occupied_seconds=data["times"].get("gpu_occupied_seconds"))
+            expected.update(ode_score_fields(row, read_json(scoring)))
         if row != expected:
             raise ValueError(f"Summary differs from first terminal/cached scoring: {key}")
 

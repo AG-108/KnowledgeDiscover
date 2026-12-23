@@ -10,8 +10,6 @@
     "implicit_pde"
   ],
   "datasets": [
-    "tlc_heat_longtime",
-    "tlc_heat_multiscale_lesspoints",
     "burgers2d",
     "wave",
     "klein_gordon",
@@ -20,12 +18,7 @@
     "laplace_disk",
     "laplace_smile",
     "poisson_eitech",
-    "tlc_burgers2d",
-    "tlc_ns_long",
-    "wdwake",
-    "tlc_steady_ns2d",
-    "tlc_steady_poisson_classic",
-    "tlc_steady_poisson_3d"
+    "wdwake"
   ],
   "seeds": [
     0

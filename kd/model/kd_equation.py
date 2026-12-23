@@ -45,8 +45,13 @@ def coordinate_basis_symbols(coordinate_basis, coordinates):
     return symbols
 
 
-def library(namespace, fields, *, implicit=False, coordinate_basis=()):
+LIBRARY_VERSIONS = ("legacy-v1", "nonlinear-diffusion-v2")
+
+
+def library(namespace, fields, *, implicit=False, coordinate_basis=(), library_version="legacy-v1"):
     """Same declared library for every equation in a method/subtrack."""
+    if library_version not in LIBRARY_VERSIONS:
+        raise ValueError(f"Unknown equation library version: {library_version}")
     coordinate_basis_symbols(coordinate_basis, set(namespace) & {"x", "y", "z", "t"})
     terms = ["1"] + list(fields)
     terms += [f"{field}**{power}" for field in fields if field != "p" for power in (2, 3)]
@@ -69,6 +74,17 @@ def library(namespace, fields, *, implicit=False, coordinate_basis=()):
     terms += [
         f"{f}**2*{key}" for f in fields if f != "p" for key in first if key.startswith(f + "_")
     ]
+    if library_version == "nonlinear-diffusion-v2":
+        # Same-field spatial products only; no pressure gauge or time-target products.
+        for field in fields:
+            if field == "p":
+                continue
+            for axis in "xyz":
+                first_key, second_key = f"{field}_{axis}", f"{field}_{axis}{axis}"
+                if second_key in derivatives:
+                    terms.append(f"{field}*{second_key}")
+                if first_key in derivatives:
+                    terms.append(f"{first_key}**2")
     base_terms = list(terms)
     # Finite coefficient basis comes only from method configuration, never coef_dict.
     for basis in coordinate_basis:
@@ -122,7 +138,11 @@ class SparseEquationModel:
         degree=3,
         max_samples=12000,
         seed=0,
+        library_version="legacy-v1",
     ):
+        if library_version not in LIBRARY_VERSIONS:
+            raise ValueError(f"Unknown equation library version: {library_version}")
+        self.library_version = library_version
         self.threshold, self.max_iter = threshold, max_iter
         self.max_terms, self.null_tolerance = max_terms, null_tolerance
         self.coordinate_basis = list(coordinate_basis)

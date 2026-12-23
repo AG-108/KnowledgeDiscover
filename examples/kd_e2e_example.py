@@ -1,7 +1,12 @@
 """Explicitly configured official-checkpoint example; never downloads assets."""
 
 import argparse
+
 import numpy as np
+from _common import bootstrap_project_root
+
+bootstrap_project_root()
+
 from kd.model import E2ETransformerModel
 
 

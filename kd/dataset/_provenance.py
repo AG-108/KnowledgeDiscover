@@ -146,8 +146,9 @@ def source_evidence(name):
                 "grid_geometry": "intersection of coordinate extents across frames; no response-based fitting",
                 "statistical_unit": "wave record; independence of 23 records unverified",
                 "missing_evidence": ["experiment scales/geometry/boundary", "physical record independence"]}
-    if name.startswith("tlc_"):
-        return {"units": "unknown; CSV columns declare coordinates/channels",
-                "equation_evidence": None, "boundary": "unknown",
-                "missing_evidence": ["generator equations/coefficients and boundaries", "physical units"]}
+    if name.startswith("chromatography_"):
+        from ._chromatography import NAMES, source_evidence as chromatography_evidence
+
+        if name in NAMES:
+            return chromatography_evidence(name)
     return {}

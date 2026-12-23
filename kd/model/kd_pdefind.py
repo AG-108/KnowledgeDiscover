@@ -51,6 +51,9 @@ class PDEFindModel:
         coordinate_terms: bool = False,
         stencil: int = 7,
         ridge: float = 1e-6,
+        exclude_terms: Optional[Sequence[str]] = None,
+        prior_terms: Optional[Sequence[str]] = None,
+        prior_threshold_scale: float = 0.1,
     ):
         if derivative_order not in (0, 1, 2, 3):
             raise ValueError("derivative_order must be 0, 1, 2, or 3")
@@ -72,6 +75,13 @@ class PDEFindModel:
         self.coordinate_terms = coordinate_terms
         self.stencil = stencil
         self.ridge = ridge
+        self.exclude_terms = tuple(exclude_terms or ())
+        self.prior_terms = tuple(prior_terms or ())
+        self.prior_threshold_scale = prior_threshold_scale
+        if self.prior_terms and solver != "stridge":
+            raise ValueError("PDE priors require the configured STRidge solver")
+        if self.exclude_terms and solver != "stridge":
+            raise ValueError("exclude_terms (Beyond-Library ablation) requires the stridge solver")
         if solver not in {"legacy", "stridge"}:
             raise ValueError("solver must be legacy or stridge")
         ignored = [name for name, value in (("alpha", alpha), ("max_iter", max_iter)) if value is not None]
@@ -92,13 +102,22 @@ class PDEFindModel:
         self._spatial_grid = None
         self._diff_method = differentiation_method
 
-    def fit(self, dataset: Any) -> None:
+    def fit(self, dataset: Any, *, derivatives=None) -> None:
         if self.solver == "stridge":
-            from kd.model.pde_library import grid_problem, normalized_stlsq
+            from kd.model.pde_library import grid_problem, normalized_stlsq, resolve_prior_terms
             theta, target, names = grid_problem(
-                dataset, self.library_kind, self.coordinate_terms, self.stencil
+                dataset, self.library_kind, self.coordinate_terms, self.stencil,
+                **({} if derivatives is None else {"derivatives": derivatives}),
+                **({"exclude": self.exclude_terms} if self.exclude_terms else {}),
+                **({"prior_terms": self.prior_terms} if self.prior_terms else {}),
             )
-            self._coeffs = normalized_stlsq(theta, target, self.threshold, self.ridge)
+            threshold = self.threshold
+            if self.prior_terms:
+                from kd.benchmark_prior import thresholds
+
+                threshold = thresholds(names, threshold, resolve_prior_terms(self.prior_terms, names),
+                                       self.prior_threshold_scale)
+            self._coeffs = normalized_stlsq(theta, target, threshold, self.ridge)
             self._feature_names = names
             self._model = {"coeffs": self._coeffs, "names": names}
             self.n_train_ = len(target)
@@ -106,6 +125,8 @@ class PDEFindModel:
             self._x = np.asarray(data["x"], dtype=float).reshape(-1)
             self._t = np.asarray(data["t"], dtype=float).reshape(-1)
             return self
+        if derivatives is not None:
+            raise ValueError("External derivatives require the configured STRidge solver")
         data: Dict[str, Any] = dataset.get_data()
         x = np.asarray(data["x"], dtype=float).flatten()
         t = np.asarray(data["t"], dtype=float).flatten()

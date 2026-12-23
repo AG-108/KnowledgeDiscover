@@ -117,14 +117,14 @@ def test_runtime_failure_does_not_hide_method_mismatch(monkeypatch):
 @pytest.mark.parametrize("changed", [
     "kd/dataset/data/function_sets.csv",
     "kd/dataset/data/solid/data_rubber/test/test.xlsx",
-    "examples/_common.py",
+    "kd/dataset/_domain.py",
     "kd/model/eqgpt/data/PDE_dataset_0725.xlsx",
     "kd/model/eqgpt/data/dict_datas_0725.json",
 ])
 def test_actual_dependencies_reject_tampering_and_allow_checkout_move(tmp_path, monkeypatch, changed):
     root = tmp_path / "checkout"
     paths = [
-        "run_benchmark.py", "examples/_common.py", "kd/dataset/data/benchmarks.csv",
+        "run_benchmark.py", "kd/dataset/_domain.py", "kd/dataset/data/benchmarks.csv",
         "kd/dataset/data/function_sets.csv",
         "kd/dataset/data/solid/data_rubber/train/train.xlsx",
         "kd/dataset/data/solid/data_rubber/test/test.xlsx",
@@ -156,6 +156,8 @@ def test_ordinary_sga_scores_weighted_export_and_never_display(monkeypatch, expo
         best_score_ = 0.0
         best_expression_ = exported
         equation_export_status_ = "weighted_native_equation" if exported else "abstain: fixture"
+        division_mode = "protected"
+        context_ = SimpleNamespace(numerical_rejections=0)
 
         def fit_dataset(self, dataset, **kwargs):
             assert len(dataset.t) < 21

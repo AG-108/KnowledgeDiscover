@@ -37,7 +37,8 @@ PyOperon、官方 E2E checkpoint 和 LLM-SR 服务需要各自配置，参见
 方法仓库中的数据子集、独立 checkpoint 和实验结果保留在本地，获取与放置方式见
 [数据说明](docs/data.md)。新克隆中缺少这些数据的集成测试会明确跳过。
 
-实验结果汇总由 `scripts/build_*` 生成到本地，暂不随公开仓库发布。
+对已有冻结结果运行 `python scripts/report_frozen_benchmark.py <结果目录> <清单SHA256>` 生成本地报告。
+结果暂不随公开仓库发布。
 本地开发树使用 `domain-v5`，数据修复范围见[数据说明](docs/data.md)，
 不混入服务器冻结实验。预算规则、冻结清单与待办见 [计划](docs/benchmark_plan.md)。当前 PIC 排序校准未通过验收，
 物理可信度评估是离线原型。

@@ -19,7 +19,7 @@ the textbook Koza-2 form (x^5 - 2x^3 + x).
 
 from _common import bootstrap_project_root
 
-project_root = bootstrap_project_root()
+bootstrap_project_root()
 
 from kd.dataset import SymbolicRegressionDataset
 from kd.model.kd_symbolicgpt import KD_SymbolicGPT

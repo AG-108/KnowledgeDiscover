@@ -139,3 +139,51 @@ def test_changed_fixture_is_rejected_before_dispatch(tmp_path, monkeypatch):
     monkeypatch.setattr(identity, 'source_fingerprint', lambda _: {'sha256': 'source'})
     with pytest.raises(ValueError, match='fixture changed'):
         calibration.load_protocol(tmp_path)
+
+
+@pytest.mark.parametrize('model', calibration.EXTENDED_METHODS)
+def test_extended_candidates_bind_native_seeds_and_budgets(model):
+    template = dict(model=model, model_params={}, run_params={'dscv_epochs': 100})
+    original = copy.deepcopy(template)
+    candidates = calibration.candidate_settings(model)
+    assert len(candidates) == 8 and candidates[0]['parameters'] == {}
+    assert candidates == calibration.candidate_settings(model)
+    bound = calibration.bind_case(template, candidates[1], 2)
+    assert template == original
+    assert bound['model_params']['random_state' if model == 'llmsr' else 'seed'] == 2
+    if model == 'dscv':
+        assert bound['run_params']['dscv_epochs'] == bound['model_params']['n_iterations']
+    elif model == 'e2e':
+        from kd.model.kd_e2e import E2ETransformerModel
+        E2ETransformerModel(**bound['model_params'])
+    else:
+        from kd.model.kd_llmsr import KD_LLMSR
+        KD_LLMSR(**bound['model_params'])
+
+
+@pytest.mark.parametrize('model', calibration.EXTENDED_METHODS)
+def test_extended_prepare_requires_assets_and_declares_grammar_boundary(tmp_path, monkeypatch, model):
+    import kd.benchmark_identity as identity
+    from kd.benchmark_resources import slot_policy
+    monkeypatch.setattr(calibration.os, 'sched_getaffinity', lambda _: {36, 37, 38, 39}, raising=False)
+    monkeypatch.setattr(identity, 'source_fingerprint', lambda _: {'sha256': 'source'})
+    monkeypatch.setattr(identity, 'environment_fingerprint', lambda: {'sha256': 'env'})
+    with pytest.raises(ValueError, match='explicit runtime'):
+        calibration.prepare(tmp_path / 'missing', 'sr', [model])
+    asset = tmp_path / 'asset'
+    asset.write_bytes(b'immutable asset')
+    runtime = dict(resources=slot_policy('cpu' if model == 'dscv' else 'gpu', cpus=[36,37,38,39]),
+                   asset_files={'identity': str(asset)}, resource_note='Test bindings, no real inference')
+    calibration.prepare(tmp_path / 'batch', 'sr', [model], runtime)
+    protocol = calibration.load_protocol(tmp_path / 'batch')
+    assert protocol['version'] == 'extended-native-development-v1'
+    assert 'native vocabularies' in protocol['grammar_scope']
+    assert protocol['screen']['seconds'] == 60 and protocol['confirm']['seconds'] == 300
+    assert protocol['confirm']['seeds'] == [0, 1, 2]
+    params = protocol['templates'][model]['model_params']
+    if model in ('e2e', 'llmsr'):
+        assert 'use_dataset_function_set' not in params
+    assert protocol['assets']['runtime:identity']['sha256'] == hashlib.sha256(asset.read_bytes()).hexdigest()
+    asset.write_bytes(b'changed asset')
+    with pytest.raises(ValueError, match='fixture changed'):
+        calibration.load_protocol(tmp_path / 'batch')

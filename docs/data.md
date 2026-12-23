@@ -9,8 +9,7 @@ Catalog registration does not mean an external file is present.
 
 The [asset manifest](../results/dataset_audit_20261024/asset_manifest.json) records local assets and byte aliases.
 Current physical task types and implementation boundaries are summarized in
-[validation](validation.md); TLC Cartesian fields are restored without interpolation,
-and Green operators use integral-response discovery with whole-forcing holdout.
+[validation](validation.md). The author chromatography workbooks are documented in the [task card](paper/chromatography_task_card.md). Green operators use integral-response discovery with whole-forcing holdout.
 
 Data protocol `domain-v5` retains the `domain-v4` separation of physical task labels from numerical dispatch.
 CYT uses spatial-block holdouts. Benchmark solid tasks expand source curves or
@@ -46,7 +45,7 @@ The [directory guide](../kd/dataset/README.md) describes `data-subsets-v2`.
 | `data/solid/saved_data_hardening_strain_rate/*.pkl` | solid_hardening |
 | `data/cyt/{FlatPlate_lk0.215andPplus,NACA0012_Re4e5_MLen_BEST}/FlowFeature.dat` | cyt_flatplate / cyt_naca0012 |
 | `data/vgs/vgs_{I,II}_<window>.dat` | Four VGS windows; exact names in `kd.dataset._base._VGS_CASE_CONFIG` |
-| `data/tlc/<family>/*.csv` | Time-series cases declared in `kd.dataset._catalog` |
+| `data/chromatography/*.xlsx` | Opt-in `chromatography_rf` and `chromatography_cc` for physical holdout |
 | `data/wdwake/TI8_U.npy` and `TI8_V.npy` in the same directory | wdwake |
 | `data/wave_breaking/WaveBreaking.pkl` | wave_breaking instances |
 | `data/dso/*.csv` | Fixed regression observations and benchmark/grammar definitions |
@@ -59,7 +58,7 @@ The [directory guide](../kd/dataset/README.md) describes `data-subsets-v2`.
 Ball-drop data accompanies *Discovery of Physics from Data: Universal Laws and
 Discrepancies*. The solid-data snapshot accompanies *Beyond empirical models:
 Discovering constitutive laws in solids with graph-based equation discovery*;
-its local snapshot retains the original license. CYT, TLC, VGS, WDwake and
+its local snapshot retains the original license. CYT, VGS, WDwake and
 WaveBreaking source URLs/revisions are not yet recorded consistently. Obtain a
 verified source/archive before claiming a fully reproducible public data release.
 This checkout does not provide download URLs for those unverified snapshots.
@@ -134,7 +133,7 @@ A1/A2 来源、资格、同源观测与协议迁移见 [验收记录](validation
 - 完整预检模式（`--check-compatibility --compatibility-mode full`，PDE/稳态范围见 `configs/benchmark/dataset_preflight.json`）逐 seed、实例、目标记录加载、准备、方法能力、实例资格与运行依赖。兼容只说明这些检查通过，`fit_evidence=not_run`，不是原生拟合成功的证据。
 - 固体 seed 0 的 5 个实例记为 `instance_ineligible` 并保留在目标分母中：DIF `Lin(HRB335)_2016_u`（训练目标恒定）；strain_stress 与 hardening 的 Cadoni core/peripheral 各 2 个（应变率组不足）。
 
-输入身份：合成 SR 的 `function_sets.csv`、rubber_train 的官方测试 Excel、WaveBreaking 使用的 `examples/_common.py`、EqGPT 词表和手册均进入指纹；语法表与 DSO 固定提交 `8348d5b08d1eef6170fdbfd222a492ded990ea12` 的对应文件逐字节一致。外部数据根目录和自定义公式表按实际读取文件绑定；同内容路径迁移可恢复，不同根目录的同名文件不会相互覆盖。自定义公式内容与认证定义不同时，取消继承的来源认证和参考真值，主轨准入拒绝该输入。
+输入身份：合成 SR 的 `function_sets.csv`、rubber_train 的官方测试 Excel、WaveBreaking 使用的 `kd/dataset/_domain.py`、EqGPT 词表和手册均进入指纹；语法表与 DSO 固定提交 `8348d5b08d1eef6170fdbfd222a492ded990ea12` 的对应文件逐字节一致。外部数据根目录和自定义公式表按实际读取文件绑定；同内容路径迁移可恢复，不同根目录的同名文件不会相互覆盖。自定义公式内容与认证定义不同时，取消继承的来源认证和参考真值，主轨准入拒绝该输入。
 
 资产角色：Diffusion 原始文本登记为待接入；20 对 DSO 固定 CSV 登记为固定样本变体，Nguyen-1 与 Test-1 的别名关系保留，均不增加独立拟合权重。资产分类另区分语法、定义、模型、配置、图片和上游结果。清单含 455 份可用资产，没有未归属的观测资产；“已归属”包含有阻塞原因的待接入条目，不表示可执行或来源已认证。
 
@@ -165,8 +164,7 @@ data2d = load_dataset("advection_diffusion")  # usol[channel,x,y,t]
 训练与测试按时间块留出，先切分再求导，中间留两帧支撑间隔；时间系数使用原始绝对 `t`，测试段不重置时间。观测导数命名空间只含实际坐标、场和导数，参考方程不参与候选库构造或拟合，只用于独立数值诊断。三项均不声明认证结构恢复或前向 rollout，物理单位仍未知。2026-10-16 的短拟合中三项均报告候选库近零空间歧义 `ambiguous`，未按这些结果调整候选基或阈值。回归测试为 `tests/test_parametric_advection.py`。
 
 同一协议下另注册 burgers2d、wave、klein_gordon、implicit_mixed；KG 副本不重复计权。
-12 份稳态资产注册 steady_pde，经 SteadyPDEDataset 提供空间观测，不生成 t。
-TLC 原始字段标签/单位与方程符号分列。非数值/外部填充值不自动删点，零不自动判域外。
+3 份稳态资产注册 steady_pde，经 SteadyPDEDataset 提供空间观测。Smile/EITech 的明确缺失标记按作者掩码处理。
 逐文件哈希见 asset_manifest.json；坐标、几何与 source_blocked 条件见 deferred_source_issues.md。原 `results/validation/source_evidence.json.gz` 历史诊断已于 2026-10-20 随 `results/validation/` 删除。
 
 ## A5/A6 assets and API
@@ -424,9 +422,9 @@ python run_benchmark.py --config configs/benchmark/fde_pde.json
 | A1 固体／橡胶 | 应力／温度单位、跨研究材料身份、compound 编码 | 使用源研究／曲线身份，不声明跨材料泛化 |
 | A1 VGS／WaveBreaking | 仿真/实验尺度、几何/边界、记录独立性与投影误差基准 | 保留局部窗口/帧划分，不认证跨系统 OOD |
 | A2 Heat／compound | Heat 系数真值；compound 源符号冲突 | 不计认证恢复，不调阈值放行 |
-| A3 WDwake／TLC | 物理坐标、边界、六份散点几何与界面 | source_blocked |
+| A3 WDwake | 物理坐标与边界 | source_blocked |
 | A3 Beam | Beam 阶数／系数 | source_blocked |
-| A4 TLC／Smile／EITech | 九份稳态几何；两个掩码／非数值域及来源约束 | source_blocked |
+| A4 Smile／EITech | 已追回字节一致的作者代码/资产，明确Indeterminate掩码；连续物理边界仍未知 | source-masked-cartesian-v1本地接入并验证离散导数支持，待远端原生；不插值、不删数值零 |
 | A5 periodic／jump | 原 MAT 无 ExactGreen；plot_Green.py 发现结果不是参考真值 | 留出响应拟合可运行；参考核评分 abstain |
 | A5 两份 data2 同名 MAT | negative_helmholtz、periodic_helmholtz 字节不同，来源未知 | 不注册、不覆盖、不增加家族分母 |
 | A5 Green 来源 | U_hom 边界生成记录、单位、噪声尺度、forcing 物理身份 | 固定供应 U_hom；家族列序共享划分，存 F 哈希；不认证物理等价 |

@@ -1,6 +1,6 @@
-from abc import ABC, abstractmethod
-from typing import Any, Dict, Iterable, Optional, Tuple, Union
 import warnings
+from abc import ABC, abstractmethod
+from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 
@@ -27,7 +27,6 @@ class MetaMetrics(ABC):
 
     def __init__(self, config: Optional[MetaMetricsConfig] = None):
         self.config = config or MetaMetricsConfig()
-        self._is_fitted = False
         self.reset()
 
     def update(
@@ -111,92 +110,51 @@ def _safe_len(x: Any) -> Optional[int]:
         return None
 
 
-def _accumulate_squared_error(
-    y_true: ArrayLike,
-    y_pred: ArrayLike,
-    sample_weight: Optional[ArrayLike],
-) -> Tuple[float, float]:
-    """Shared building block for MSE and the information-criterion metrics
-    below: reduce one batch to (sum of weighted squared errors, sum of
-    weights), so callers only need to accumulate two running scalars.
-    """
-    y_true = np.asarray(y_true).flatten()
-    y_pred = np.asarray(y_pred).flatten()
+class _SquaredErrorBase(MetaMetrics):
+    """Accumulate weighted squared errors and the sum of weights across batches."""
 
-    if sample_weight is not None:
-        sample_weight = np.asarray(sample_weight).flatten()
-        if len(sample_weight) != len(y_true):
-            raise MetaMetricsError("sample_weight 长度需与 y_true 对齐。")
-    else:
-        sample_weight = np.ones_like(y_true)
+    def _reset_impl(self) -> None:
+        self._sum_squared_error = 0.0
+        self._count = 0.0
 
-    squared_errors = (y_true - y_pred) ** 2
-    weighted_errors = squared_errors * sample_weight
+    def _update_impl(self, y_true, y_pred, sample_weight, **kwargs) -> None:
+        y_true = np.asarray(y_true).flatten()
+        y_pred = np.asarray(y_pred).flatten()
+        if sample_weight is None:
+            sample_weight = np.ones_like(y_true)
+        else:
+            sample_weight = np.asarray(sample_weight).flatten()
+            if len(sample_weight) != len(y_true):
+                raise MetaMetricsError("sample_weight 长度需与 y_true 对齐。")
+        self._sum_squared_error += np.sum((y_true - y_pred) ** 2 * sample_weight)
+        self._count += np.sum(sample_weight)
 
-    return np.sum(weighted_errors), np.sum(sample_weight)
+    def _mse_and_n(self) -> Tuple[float, float]:
+        if self._count == 0:
+            raise MetaMetricsError("没有数据可计算指标，请先调用 update()。")
+        return self._sum_squared_error / self._count, self._count
 
 
-class MSE(MetaMetrics):
-    """Mean squared error. Reference implementation for how to add a new metric:
-    subclass MetaMetrics and fill in _reset_impl / _update_impl / _compute_impl.
-    """
+class MSE(_SquaredErrorBase):
+    """Mean squared error."""
 
     def __init__(self, config: Optional[MetaMetricsConfig] = None):
         super().__init__(
             config or MetaMetricsConfig(greater_is_better=False, name="MSE", dtype="float64")
         )
 
-    def _reset_impl(self) -> None:
-        self._sum_squared_error = 0.0
-        self._count = 0.0
-
     def _compute_impl(self) -> float:
-        if self._count == 0:
-            raise MetaMetricsError("没有数据可计算指标，请先调用 update()。")
-        return self._sum_squared_error / self._count
-
-    def _update_impl(
-        self, y_true: ArrayLike, y_pred: ArrayLike, sample_weight: Optional[ArrayLike], **kwargs
-    ) -> None:
-        sse, w = _accumulate_squared_error(y_true, y_pred, sample_weight)
-        self._sum_squared_error += sse
-        self._count += w
+        return self._mse_and_n()[0]
 
 
-class _InformationCriterionBase(MetaMetrics):
-    """Shared base for AIC / BIC / ParsimonyInformationCriterion.
+class _InformationCriterionBase(_SquaredErrorBase):
+    """AIC and BIC use a parameter count fixed for the fitted model."""
 
-    All three score a *fitted model* (not just raw predictions): they need
-    the model's residual fit (mean squared error over the data) plus one or
-    more terms that describe the model's own complexity. The fit part is
-    identical across all three and accumulates the same way MSE does, so it
-    lives here; each subclass only implements the complexity-penalty side of
-    its formula in `_compute_impl`.
-
-    Complexity-related inputs (e.g. `num_params`, `complexity`,
-    `physics_penalty`) describe the candidate model being scored, not a
-    particular data batch, so they are fixed at construction time rather
-    than passed to `update()`.
-
-    This class deliberately still leaves `_compute_impl` abstract, so it
-    cannot be instantiated directly -- only its subclasses can.
-    """
-
-    def _reset_impl(self) -> None:
-        self._sum_squared_error = 0.0
-        self._count = 0.0
-
-    def _update_impl(
-        self, y_true: ArrayLike, y_pred: ArrayLike, sample_weight: Optional[ArrayLike], **kwargs
-    ) -> None:
-        sse, w = _accumulate_squared_error(y_true, y_pred, sample_weight)
-        self._sum_squared_error += sse
-        self._count += w
-
-    def _mse_and_n(self) -> Tuple[float, float]:
-        if self._count == 0:
-            raise MetaMetricsError("没有数据可计算指标，请先调用 update()。")
-        return self._sum_squared_error / self._count, self._count
+    def __init__(self, num_params: int, config: Optional[MetaMetricsConfig] = None):
+        super().__init__(
+            config or MetaMetricsConfig(greater_is_better=False, name=self._name, dtype="float64")
+        )
+        self.num_params = num_params
 
 
 class AIC(_InformationCriterionBase):
@@ -212,11 +170,7 @@ class AIC(_InformationCriterionBase):
     Lower is better.
     """
 
-    def __init__(self, num_params: int, config: Optional[MetaMetricsConfig] = None):
-        super().__init__(
-            config or MetaMetricsConfig(greater_is_better=False, name="AIC", dtype="float64")
-        )
-        self.num_params = num_params
+    _name = "AIC"
 
     def _compute_impl(self) -> float:
         mse, n = self._mse_and_n()
@@ -232,18 +186,14 @@ class BIC(_InformationCriterionBase):
     for larger sample sizes n. Lower is better.
     """
 
-    def __init__(self, num_params: int, config: Optional[MetaMetricsConfig] = None):
-        super().__init__(
-            config or MetaMetricsConfig(greater_is_better=False, name="BIC", dtype="float64")
-        )
-        self.num_params = num_params
+    _name = "BIC"
 
     def _compute_impl(self) -> float:
         mse, n = self._mse_and_n()
         return float(n * np.log(mse) + self.num_params * np.log(n))
 
 
-class AdditiveParsimonyScore(_InformationCriterionBase):
+class AdditiveParsimonyScore(_SquaredErrorBase):
     """Legacy custom additive fit/complexity/physics score (not Xu et al. PIC).
 
     PIC = n * ln(MSE) + lambda_complexity * complexity + lambda_physics * physics_penalty
@@ -304,21 +254,25 @@ class ParsimonyInformationCriterion(AdditiveParsimonyScore):
 from .physics_informed import (  # noqa: E402
     PIC_IMPLEMENTATION_VERSION,
     CoefficientStability,
+    PhysicsInformedInformationCriterion,
     PICError,
     PICResult,
     PINNTrainingRequest,
     PINNTrainingResult,
-    PhysicsInformedInformationCriterion,
     PreparedPICReference,
     coefficient_stability,
     fit_tls_coefficients,
     normalized_rmse,
 )
-
 from .pic_torch import (  # noqa: E402
+    MAX_MONOMIAL_DEGREE,
+    MONOMIAL_FACTORS,
     SUPPORTED_TERMS,
     TorchPICConfig,
     TorchPICPrepared,
     evaluate_torch_pic,
+    monomial_term_name,
+    ordered_terms,
+    parse_monomial_term,
     prepare_torch_pic_reference,
 )

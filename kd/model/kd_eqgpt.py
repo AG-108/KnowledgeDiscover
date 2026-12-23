@@ -34,14 +34,15 @@ _KNOWN_EQUATION_NAMES = {
 class KD_EqGPT(BaseEstimator):
     """
     Generative PDE-structure discovery baseline (EqGPT), wrapping the
-    original repo's first three pipeline stages: GPT pretraining on a
+    original repo's pipeline stages: GPT pretraining on a
     221-equation math-handbook corpus, a surrogate neural network fit to
     (possibly sparse/noisy) solution data, and a reward-guided search that
     samples PDE-term sequences from the GPT and fine-tunes it on the
     best-scoring candidates found so far.
 
-    Not covered: the original repo's fourth stage, PINN-based coefficient
-    refinement of the discovered structure.
+    Optional fourth stage: PINN-based coefficient refinement of the single
+    best discovered structure. Opt in with ``pinn_refine=True``; the default
+    preserves the historical three-stage variant and its configurations.
 
     Follows the scikit-learn-style API used by other `kd` baselines
     (see `kd.model.kd_sga.KD_SGA`): configure via `__init__`, run via
@@ -71,6 +72,12 @@ class KD_EqGPT(BaseEstimator):
         verbose: bool = False,
         equation_form: str = "native",
         spatial_terms: Optional[Sequence[str]] = None,
+        pinn_refine: bool = False,
+        pinn_epochs: int = 500,
+        pinn_learning_rate: float = 1e-3,
+        pinn_data_weight: float = 1.0,
+        pinn_pde_weight: float = 0.01,
+        pinn_coefficient_solver: str = "lstsq",
     ):
         """
         Parameters
@@ -102,8 +109,16 @@ class KD_EqGPT(BaseEstimator):
         equation_form, spatial_terms :
             "native" preserves unrestricted structure discovery. "evolution_1d"
             supplies a u_t prefix and restricts the RHS to explicit declared
-            tokens; exports the surrogate regression coefficients. This adapter
-            does not implement the upstream PINN coefficient-refinement stage.
+            tokens; exports the surrogate regression coefficients, or refined
+            coefficients if ``pinn_refine`` is enabled.
+        pinn_refine, pinn_epochs, pinn_learning_rate, pinn_data_weight, pinn_pde_weight :
+            Warm-start the surrogate and optimize data plus PDE residual loss
+            on the same training subset. The paper uses 500 epochs and weights
+            1/0.01. This stage shares the fit deadline with all earlier stages.
+        pinn_coefficient_solver :
+            "lstsq" follows the paper; "tls_svd" follows the pinned official
+            script's normalized singular-vector implementation. No automatic
+            fallback or test-data selection between solvers is performed.
         seed : Random seed (numpy + torch + python `random`).
         device : "cuda"/"cpu"/None (auto-detect).
         """
@@ -126,6 +141,24 @@ class KD_EqGPT(BaseEstimator):
         self.seed = seed
         self.device = device
         self.verbose = verbose
+        from .eqgpt.pinn import SOLVERS
+        from numbers import Integral
+        import math
+        if not isinstance(pinn_refine, bool):
+            raise ValueError("pinn_refine must be boolean")
+        if not isinstance(pinn_epochs, Integral) or isinstance(pinn_epochs, bool) or pinn_epochs < 1:
+            raise ValueError("pinn_epochs must be a positive integer")
+        if (not all(math.isfinite(v) for v in [pinn_learning_rate, pinn_data_weight, pinn_pde_weight])
+                or min(pinn_learning_rate, pinn_data_weight, pinn_pde_weight) <= 0):
+            raise ValueError("PINN learning rate and loss weights must be finite and positive")
+        if pinn_coefficient_solver not in SOLVERS:
+            raise ValueError("pinn_coefficient_solver must be lstsq or tls_svd")
+        self.pinn_refine = pinn_refine
+        self.pinn_epochs = pinn_epochs
+        self.pinn_learning_rate = pinn_learning_rate
+        self.pinn_data_weight = pinn_data_weight
+        self.pinn_pde_weight = pinn_pde_weight
+        self.pinn_coefficient_solver = pinn_coefficient_solver
         from .eqgpt.export import EVOLUTION_TERMS
         if equation_form not in {"native", "evolution_1d"}:
             raise ValueError("equation_form must be native or evolution_1d")
@@ -337,6 +370,36 @@ class KD_EqGPT(BaseEstimator):
                 self.equation_export_status_ = "surrogate_lstsq_evolution_1d_v1"
             except (ValueError, KeyError, np.linalg.LinAlgError) as exc:
                 self.equation_export_status_ = "export_failed: " + str(exc)
+        self.surrogate_coefficient_export_ = self.coefficient_export_
+        self.pinn_refinement_ = None
+        if self.pinn_refine:
+            from .eqgpt.pinn import refine_coefficients
+            from .eqgpt.export import export_pinn_evolution
+            try:
+                if not best_sentences:
+                    raise ValueError("No EqGPT structure available for PINN refinement")
+                # x_train/h_train come only from the dataset supplied to fit;
+                # do not re-read the full field, validation or benchmark test.
+                self.pinn_refinement_ = refine_coefficients(
+                    net, best_sentences[0], x_train, h_train, variables=variables,
+                    epochs=self.pinn_epochs, learning_rate=self.pinn_learning_rate,
+                    data_weight=self.pinn_data_weight, pde_weight=self.pinn_pde_weight,
+                    coefficient_solver=self.pinn_coefficient_solver)
+                if self.pinn_refinement_["coefficients"] is None:
+                    raise ValueError("Fit deadline left no completed PINN update")
+                if self.pinn_refinement_["status"] == "time_limit":
+                    self.stop_reason_ = "time_limit"
+                if self.equation_form == "evolution_1d":
+                    self.coefficient_export_ = export_pinn_evolution(best_sentences[0], self.pinn_refinement_)
+                    self.best_expression_ = self.coefficient_export_["expression"]
+                    self.equation_export_status_ = "pinn_evolution_1d_v1"
+                else:
+                    self.equation_export_status_ = "pinn_native_relation_v1"
+            except (ValueError, KeyError, np.linalg.LinAlgError) as exc:
+                self.pinn_refinement_ = dict(self.pinn_refinement_ or {}, status="failed", error=str(exc))
+                self.best_expression_ = None
+                self.coefficient_export_ = None
+                self.equation_export_status_ = "pinn_failed: " + str(exc)
         self.history_ = history
         self.model_ = model_q
         self.surrogate_ = net

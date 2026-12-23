@@ -21,9 +21,9 @@
 
 机器证据放在 `results/`：[数据审计](../results/dataset_audit_20261024/)、
 [资产清单](../results/dataset_audit_20261024/asset_manifest.json)、
-[冻结历史结果表](../results/analysis/combined_results_20261017/report.md)。
+[实验一结果与复核说明](../results/analysis/experiment1_20261221/README.md)。
 部分结果、研究稿和交接文件按既有规则不进入Git，公开checkout可能不含这些本地文件。
-过时恢复稿、重复提案与独立摘要已整合后删除，不另建文档归档层。
+实验二见[当前实验方案和已定决策](paper/phase2_experiment_plan.md)。旧章节和研究稿见[文档路径对照](history/path_map.md)。
 
 Sphinx API保留在 `source/`，构建入口 `make html`。源码、配置、示例、测试和命令分别在
-`kd/`、`configs/`、`examples/`、`tests/`、`scripts/`；本次未更改实验协议或结果内容。
+`kd/`、`configs/`、`examples/`、`tests/`、`scripts/`。

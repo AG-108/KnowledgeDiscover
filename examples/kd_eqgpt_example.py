@@ -18,7 +18,7 @@ last row.
 
 from _common import bootstrap_project_root
 
-project_root = bootstrap_project_root()
+bootstrap_project_root()
 
 from kd.dataset import load_kdv_equation
 from kd.model.kd_eqgpt import KD_EqGPT

@@ -10,7 +10,6 @@ from kd.dataset import (
     DedalusBackend,
     GridPDEDataset,
     ODEDataset,
-    ScatterPDEDataset,
     SymbolicRegressionDataset,
     TabularRegressionDataset,
     get_dataset_category,
@@ -277,13 +276,6 @@ def test_load_dataset_pde_registry_matches_load_pde_grid():
     assert isinstance(via_catalog, GridPDEDataset)
     assert via_catalog.usol.shape == via_direct.usol.shape
     np.testing.assert_allclose(via_catalog.usol, via_direct.usol)
-
-
-@pytest.mark.external_data("kd/dataset/data/tlc/heat/heat_complex.csv")
-def test_load_dataset_tlc_returns_scatter_dataset():
-    dataset = load_dataset("tlc_heat_complex")
-    assert isinstance(dataset, ScatterPDEDataset)
-    assert dataset.n_times > 1
 
 
 @pytest.mark.external_data("kd/dataset/data/wdwake/TI8_U.npy", "kd/dataset/data/wdwake/TI8_V.npy")

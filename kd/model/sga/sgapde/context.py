@@ -134,6 +134,32 @@ class ProblemContext:
         ], dtype=object)
         
         self.den = np.array([['x', 0, self.x]], dtype=object)
+        self._apply_grammar_exclusions()
+
+    def _apply_grammar_exclusions(self):
+        """Beyond-Library ablation: drop declared operators/terminals everywhere.
+
+        Unknown names raise, so an ablation cannot silently become a no-op.
+        """
+        operators = tuple(getattr(self.config, "excluded_operators", ()) or ())
+        terminals = tuple(getattr(self.config, "excluded_terminals", ()) or ())
+        if not operators and not terminals:
+            return
+        known_ops = set(self.OPS[:, 0])
+        known_vars = set(self.VARS[:, 0])
+        missing = sorted((set(operators) - known_ops) | (set(terminals) - known_vars))
+        if missing:
+            raise ValueError(f"SGA excluded grammar elements are unknown: {missing}")
+        drop = set(operators) | set(terminals)
+
+        def keep(table):
+            return table[[name not in drop for name in table[:, 0]]]
+
+        self.ALL, self.OPS, self.ROOT = keep(self.ALL), keep(self.OPS), keep(self.ROOT)
+        self.OP1, self.OP2, self.VARS = keep(self.OP1), keep(self.OP2), keep(self.VARS)
+        for name, table in (("ROOT", self.ROOT), ("OP1", self.OP1), ("OP2", self.OP2), ("VARS", self.VARS)):
+            if len(table) == 0:
+                raise ValueError(f"SGA grammar exclusion left {name} empty")
     
     @staticmethod # 最重要的修复! 一定要加这个... 不然第一个参数是 self 的话会爆炸 :(
     def _cubic(inputs):
@@ -143,7 +169,11 @@ class ProblemContext:
     def _calculate_derivatives(self):
         """Calculate derivatives using finite differences or autograd."""
         
-        if self.config.use_autograd:
+        reference = getattr(self.config, "reference_derivatives", None)
+        self.reference_spatial = None
+        if reference is not None:
+            self._use_reference_derivatives(reference)
+        elif self.config.use_autograd:
             self._calculate_derivatives_autograd()
         else:
             self._calculate_derivatives_difference()
@@ -151,6 +181,18 @@ class ProblemContext:
         # Update operators with calculated derivatives
         self._update_operators_with_derivatives()
         
+    def _use_reference_derivatives(self, reference):
+        if self.config.use_autograd or self.config.use_metadata or self.config.division_mode != "strict":
+            raise ValueError("Reference SGA requires the scalar training grid and strict division")
+        supplied = reference.for_grid(self.x_origin[:, 0], self.t_origin[0, :])
+        spatial_rows = (slice(int(self.n_origin * 0.1), int(self.n_origin * 0.9))
+                        if self.config.delete_edges else slice(None))
+        self.reference_spatial = {key: value[spatial_rows] for key, value in supplied.items()
+                                  if key != "u_t"}
+        for key, attr in (("u_t", "ut"), ("u_x", "ux"), ("u_xx", "uxx"), ("u_xxx", "uxxx")):
+            setattr(self, attr, supplied[key][spatial_rows])
+            setattr(self, attr + "_origin", supplied[key])
+
     def _calculate_derivatives_difference(self):
         """Calculate derivatives using finite differences."""
         n, m = self.n, self.m

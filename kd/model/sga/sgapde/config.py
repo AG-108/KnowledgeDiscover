@@ -73,10 +73,17 @@ class SolverConfig:
 
     train_ratio: float = 1.0
 
+    # Beyond-Library ablation: operator/terminal names removed from the grammar
+    # (e.g. ("d^2",), ("^3",), ("ux",)). Empty keeps the native grammar.
+    excluded_operators: tuple = ()
+    excluded_terminals: tuple = ()
+
     def __post_init__(self):
         """Post-initialization to set up derived attributes."""
         if self.division_mode not in {"protected", "strict"}:
             raise ValueError("division_mode must be protected or strict")
+        self.excluded_operators = tuple(self.excluded_operators or ())
+        self.excluded_terminals = tuple(self.excluded_terminals or ())
         supplied = [self.u_data is not None, self.x_data is not None, self.t_data is not None]
         if any(supplied) and not all(supplied):
             raise ValueError("u_data, x_data and t_data must be supplied together")
@@ -108,7 +115,18 @@ class SolverConfig:
 
     def _load_problem_config(self):
         """Load problem-specific data and equations."""
-        if self.problem_name == 'chafee-infante':
+        if self.u_data is not None:
+            # Dataset mode must use the supplied training block even when its
+            # label matches a built-in benchmark. Do not load the full field or
+            # its reference equation before constructing the training context.
+            self.u = self.u_data
+            self.x = self.x_data
+            self.t = self.t_data
+            self.right_side = 'right_side = ut'
+            self.left_side = 'left_side = ut'
+            self.right_side_origin = 'right_side_origin = ut_origin'
+            self.left_side_origin = 'left_side_origin = ut_origin'
+        elif self.problem_name == 'chafee-infante':
             self.u = np.load(self._find_data_file("chafee_infante_CI.npy"))
             self.x = np.load(self._find_data_file("chafee_infante_x.npy"))
             self.t = np.load(self._find_data_file("chafee_infante_t.npy"))
@@ -135,17 +153,6 @@ class SolverConfig:
             self.right_side = 'right_side = -0.0025*uxxx-u*ux'
             self.left_side = 'left_side = ut'
             self.right_side_origin = 'right_side_origin = -0.0025*uxxx_origin-u_origin*ux_origin'
-            self.left_side_origin = 'left_side_origin = ut_origin'
-        elif self.u_data is not None:
-            # Framework mode supplies the field directly.  The solver only
-            # needs these arrays to discover an equation; the right/left-side
-            # expressions below are diagnostics used by ProblemContext.
-            self.u = self.u_data
-            self.x = self.x_data
-            self.t = self.t_data
-            self.right_side = 'right_side = ut'
-            self.left_side = 'left_side = ut'
-            self.right_side_origin = 'right_side_origin = ut_origin'
             self.left_side_origin = 'left_side_origin = ut_origin'
         else:
             raise ValueError(

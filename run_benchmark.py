@@ -33,7 +33,9 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from pathlib import Path
+from statistics import median
 
 from kd.benchmark_execution import (
     EXECUTION_PROTOCOL_VERSION,
@@ -57,6 +59,19 @@ from kd.benchmark_identity import (
     stable_resources,
 )
 from kd.benchmark_preparation import prepare_pde, slice_pde_time, temporal_block_holdout
+from kd.benchmark_noise import ode_observations, regression_evidence, pde_observations
+from kd.benchmark_sampling import (
+    clean_field_from_view,
+    input_directory,
+    instance_from_view,
+    pde_from_view,
+    regression_from_view,
+    requires_clean_field,
+    result_evidence,
+    verify_regression_inputs,
+)
+import kd.benchmark_differentiation as differentiation
+import kd.benchmark_prior as prior_protocol
 from kd.benchmark_protocol import (
     comparison_fields,
     execution_policy_hash,
@@ -65,12 +80,13 @@ from kd.benchmark_protocol import (
     validate_main_matrix,
 )
 from kd.benchmark_resources import policy_hash
-from kd.benchmark_store import freeze_run, verify_freeze
-from kd.evaluation.expression import (
-    SR_COEFFICIENT_METRIC_VERSION,
-    SR_STRUCTURE_METRIC_VERSION,
-    expression_metrics as expression_metrics,
-    expression_sympy as expression_sympy,
+from kd.benchmark_store import freeze_run, ode_score_fields, read_json, verify_freeze
+from kd.benchmark_timing import TIMING_PROTOCOL, finalize_timing
+from kd.evaluation.expression import expression_sympy
+from kd.evaluation.expression_fast import (
+    COEFFICIENT_VERSION as SR_COEFFICIENT_METRIC_VERSION,
+    STRUCTURE_VERSION as SR_STRUCTURE_METRIC_VERSION,
+    expression_metrics_fast as expression_metrics,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -165,7 +181,7 @@ PDE_REFERENCE_RHS = {
     "allen_cahn": "0.003*u_xx + u - u**3",
     "convection_diffusion": "-u_x + 0.25*u_xx",
 }
-METRIC_PROTOCOL_VERSION = "2.1"
+METRIC_PROTOCOL_VERSION = "4.1"
 PDE_SUPPORT_METRIC_VERSION = "2.0"
 
 
@@ -180,8 +196,7 @@ def _deep_update(target, changes):
 
 
 def _read_json_object(path, label):
-    path = Path(path)
-    value = json.loads(path.read_text(encoding="utf-8"))
+    value = read_json(path)
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a JSON object: {path}")
     return value
@@ -422,7 +437,7 @@ def validate_benchmark_config(value, catalog):
 def dataset_catalog():
     """All unified loaders and expressions understood by SymbolicRegressionDataset."""
     from kd.dataset import DATASET_REGISTRY
-    from kd.dataset._catalog import KNOWN_BROKEN_DATASETS, TLC_UNSUPPORTED_STEADY_STATE
+    from kd.dataset._catalog import KNOWN_BROKEN_DATASETS
     from kd.dataset._metadata import dataset_metadata, pending_datasets
 
     catalog = {
@@ -451,12 +466,6 @@ def dataset_catalog():
     for name, info in catalog.items():
         info.update(dataset_metadata(name, info["task"], family=info.get("family")))
     excluded = {n: "Broken loader; excluded by kd.dataset._catalog" for n in KNOWN_BROKEN_DATASETS}
-    excluded.update(
-        {
-            "data/tlc/" + n: "Steady-state data; no integrated time-dependent loader"
-            for n in TLC_UNSUPPORTED_STEADY_STATE
-        }
-    )
     excluded.update({row["dataset"]: "; ".join(row["requirements"])
                      for row in pending_datasets()})
     return catalog, excluded
@@ -669,6 +678,24 @@ def save_compatibility_report(output_dir, report):
 def _load_instances(case):
     from kd.dataset import GridPDEDataset, SymbolicRegressionDataset, load_dataset
 
+    if requires_clean_field(case):
+        yield clean_field_from_view(
+            input_directory(ROOT, "input_views"), case, version=differentiation.VERSION,
+            rhs=PDE_REFERENCE_RHS.get(case["dataset"]),
+        )
+        return
+    if case.get("hcg_fold"):
+        from kd.benchmark_hcg import load_instances
+        yield from load_instances(case["dataset"], input_directory(ROOT, "assets"), case.get("hcg_instance"))
+        return
+    if case.get("differentiation_intervention"):
+        differentiation.configuration(case)
+        yield instance_from_view(input_directory(ROOT, "input_views"), case, **differentiation.VIEW_OPTIONS)
+        return
+    if case.get("sampling_intervention"):
+        yield instance_from_view(input_directory(ROOT, "input_views"), case)
+        return
+
     kwargs = dict(case["dataset_params"])
     name = case["dataset"]
     if case["source"] == "symbolic":
@@ -679,7 +706,7 @@ def _load_instances(case):
 
         yield from load_constitutive_instances(name, **kwargs)
     elif name == "wave_breaking":
-        from examples._common import point_cloud_to_regular_grid
+        from kd.dataset._domain import point_cloud_to_regular_grid
 
         keys = kwargs.pop("keys", None)
         kwargs.setdefault("nx", 512)
@@ -759,13 +786,15 @@ def regression_problems(dataset, case):
     )
 
     seed, options = case["seed"], case["run_params"]
+    observation_noise_evidence = None
     if isinstance(dataset, ODEDataset):
         train_ids, test_ids = split_indices(dataset.n_traj, options["test_size"], seed)
+        observed_trajectories, observation_noise_evidence = ode_observations(dataset.trajectories, train_ids, case)
 
         def arrays(ids):
             trajectories = []
             for i in ids:
-                traj = dataset.trajectories[i]
+                traj = observed_trajectories[i]
                 if len(traj["t"]) < 3 or not np.all(np.diff(traj["t"]) > 0):
                     raise ValueError("ODE trajectories require >=3 strictly increasing times")
                 trajectories.append(traj)
@@ -866,6 +895,9 @@ def regression_problems(dataset, case):
     y_test = np.asarray(y_test).reshape(len(X_test), -1)
     if not all(np.isfinite(v).all() for v in (X_train, X_test, y_train, y_test)):
         raise ValueError("Regression data contain NaN/Inf; explicit preprocessing is required")
+    y_train, noise_evidence = regression_evidence(X_train, y_train, X_test, y_test, case, observation_noise_evidence)
+    if noise_evidence is not None:
+        metadata["noise_intervention"] = noise_evidence
     limit = options["max_train_samples"]
     if limit is not None:
         if limit < 2:
@@ -953,6 +985,28 @@ def _gplearn_tanh(values):
     return np.tanh(values)
 
 
+BEYOND_LIBRARY_OPERATOR_KEYS = ("binary_operators", "unary_operators", "function_set")
+
+
+def _exclude_operator_tokens(params, excluded):
+    """Remove Beyond-Library ablated tokens from explicit operator lists.
+
+    Used when no declared dataset grammar is resolved (e.g. DISCOVER on PDEs).
+    Every excluded token must be present in some list, so an ablation cannot
+    silently become a no-op.
+    """
+    params = copy.deepcopy(params)
+    found = set()
+    for key in BEYOND_LIBRARY_OPERATOR_KEYS:
+        if isinstance(params.get(key), list):
+            found |= set(params[key]) & set(excluded)
+            params[key] = [token for token in params[key] if token not in excluded]
+    missing = sorted(set(excluded) - found)
+    if missing:
+        raise ValueError(f"excluded operators are not in the method's operator lists: {missing}")
+    return params
+
+
 def _dataset_search_space(params, metadata, model_name, reference_expression=None):
     """Resolve a declared benchmark grammar, optionally repairing missing unary functions.
 
@@ -960,6 +1014,7 @@ def _dataset_search_space(params, metadata, model_name, reference_expression=Non
     must not be pooled with runs using only the published function-set metadata.
     """
     params = copy.deepcopy(params)
+    excluded = tuple(params.pop("excluded_operations", ()) or ())
     policy = params.pop("search_space_policy", "declared")
     keep_constant_range = params.pop("keep_constant_range", False)
     keep_free_constants = params.pop("keep_free_constants", False)
@@ -967,10 +1022,17 @@ def _dataset_search_space(params, metadata, model_name, reference_expression=Non
     if policy not in {"declared", "declared_plus_reference"}:
         raise ValueError(f"Unknown search_space_policy: {policy!r}")
     if not params.pop("use_dataset_function_set", False):
-        return params
+        return _exclude_operator_tokens(params, excluded) if excluded else params
     declared = metadata.get("benchmark_function_set")
     if not declared:
-        return params
+        return _exclude_operator_tokens(params, excluded) if excluded else params
+    if excluded:
+        # Beyond-Library ablation acts on the task-level declared grammar, so
+        # every method sharing that grammar loses the same primitive.
+        missing = sorted(set(excluded) - {str(token).strip() for token in declared})
+        if missing:
+            raise ValueError(f"excluded operations are not in the declared grammar: {missing}")
+        declared = [token for token in declared if str(token).strip() not in excluded]
     operations, constants = [], []
     has_free_constant = False
     for token in declared:
@@ -1183,7 +1245,7 @@ def _physo_expression_text(expression, aliases=None):
     return str(symbolic)
 
 
-def _score_regression(result, target, predict):
+def _score_regression(result, target, predict, *, hcg_context=None):
     """Retain the discovered expression when held-out evaluation fails."""
     try:
         prediction = predict()
@@ -1191,7 +1253,15 @@ def _score_regression(result, target, predict):
         result.update(status="error", prediction_status="invalid",
                       error=f"Prediction failed: {type(exc).__name__}: {exc}")
         traceback.print_exc()
+        if hcg_context is not None:
+            result.update(hcg_fold=hcg_context[0]["metadata"]["hcg_fold"],
+                          hcg_nmse_ood=None, hcg_nmse_ood_status="predict_failed")
         return result
+    if hcg_context is not None:
+        from kd.benchmark_hcg import score
+
+        problem, predict_arrays = hcg_context
+        result.update(score(problem, predict_arrays, derived_test_prediction=prediction))
     try:
         result.update(regression_metrics(target, prediction))
         coverage = result.get("prediction_finite_coverage")
@@ -1208,9 +1278,53 @@ def _score_regression(result, target, predict):
     return result
 
 
+def _training_ic_requested(configuration):
+    """Default-on expression-based training IC unless explicitly disabled.
+
+    Only ``{"enabled": bool, "mode": "training_gaussian"}`` selects/controls the
+    automatic path; any other mapping is a legacy explicit-provenance
+    declaration and keeps its original behaviour.
+    """
+    if configuration is None:
+        return True
+    if not isinstance(configuration, dict) or not set(configuration) <= {"enabled", "mode"}:
+        return False
+    if configuration.get("mode", "training_gaussian") != "training_gaussian":
+        return False
+    return bool(configuration.get("enabled", True))
+
+
+def _training_ic_disabled(configuration):
+    return (isinstance(configuration, dict) and set(configuration) <= {"enabled", "mode"}
+            and not configuration.get("enabled", True))
+
+
+def _apply_training_information_criteria(result, configuration, compute):
+    """Attach automatic training AIC/BIC; evaluator defects never fail the row."""
+    if result.get("status", "ok") != "ok" or not result.get("expression"):
+        return result
+    if not _training_ic_requested(configuration):
+        if _training_ic_disabled(configuration):
+            result["information_criterion_status"] = "disabled"
+        return result
+    started = time.perf_counter()
+    try:
+        values = compute()
+    except Exception as exc:  # auxiliary score
+        values = {"information_criterion_status": "evaluator_error",
+                  "information_criterion_error": f"{type(exc).__name__}: {exc}"}
+    values["information_criterion_seconds"] = time.perf_counter() - started
+    result.update(values)
+    return result
+
+
 def _apply_information_criteria(result, configuration):
-    """Apply explicitly configured IC evaluation; never infer a parameter count."""
-    if not configuration:
+    """Apply explicitly declared IC provenance; never infer a parameter count here.
+
+    The automatic, expression-based convention lives in
+    ``_apply_training_information_criteria``.
+    """
+    if not configuration or _training_ic_requested(configuration) or _training_ic_disabled(configuration):
         return result
     from kd.evaluation import information_criteria
 
@@ -1264,6 +1378,12 @@ def _finalize_stop_reason(row):
     return row
 
 
+def _score_regression_model(result, problem, predict):
+    context = (problem, predict) if problem["metadata"].get("hcg_fold") else None
+    return _score_regression(result, problem["y_test"], lambda: predict(problem["X_test"]),
+                             hcg_context=context)
+
+
 def _train_dscv_regression(problem, case, params):
     from kd.data import RegularData
 
@@ -1291,19 +1411,31 @@ def _train_dscv_regression(problem, case, params):
     from kd.model.discover.regression_predictor import FrozenRegressionPredictor
 
     predictor = FrozenRegressionPredictor(result["program"], problem["variable_names"])
-    return _score_regression({
+    return _score_regression_model({
         "expression": predictor.expression,
         "reward": result.get("r"),
         **_model_stop_reason(model),
         "native_display_expression": str(result.get("expression", "")),
         "method_provenance": predictor.provenance(),
         "notes": "DISCOVER STRidge regression bridge; fixed training coefficients and native tokens evaluated on held-out X.",
-    }, problem["y_test"], lambda: predictor.predict(problem["X_test"]))
+    }, problem, predictor.predict)
 
 
 def run_regression(problem, case, *, pretrain_cache=None):
     model = None
     name, params = case["model"], copy.deepcopy(case["model_params"])
+    prior = prior_protocol.configuration(case, problem["target"])
+    if prior and name not in {"llmsr", "pysr", "sindy"}:
+        raise ValueError(f"Unsupported regression prior for {name}")
+    term = prior.get("term") if prior else None
+    anonymous = bool(prior and prior["condition"] == "anonymous_none")
+    if anonymous and name != "llmsr":
+        raise ValueError("Anonymized prompt is reserved for LLM-SR")
+    if name == "llmsr" and term:
+        params["prior_text"] = prior["text"]
+    if name == "sindy" and term:
+        params["prior_terms"] = [term]
+        params["prior_threshold_scale"] = prior["threshold_scale"]
     if name in {"gplearn", "physo", "pyoperon", "pysr", "dso", "dscv", "spr", "symbolicgpt", "sisso"}:
         params = _dataset_search_space(
             params, problem["metadata"], name, problem.get("ground_truth")
@@ -1376,19 +1508,25 @@ def run_regression(problem, case, *, pretrain_cache=None):
             .numpy(),
         )
     elif name == "pysr":
+        names = list(problem["variable_names"])
+        alias = "prior_feature"
+        while alias in names:
+            alias += "_"
+        transform = (lambda X: prior_protocol.extra_feature(term, names, X)) if term else (lambda X: X)
+        if term:
+            complexity = params.get("complexity_of_variables")
+            if not isinstance(complexity, (list, tuple)):
+                complexity = [1 if complexity is None else complexity] * len(names)
+            params["complexity_of_variables"] = [*complexity, 1]
         model = _new_model(name, params)
-        fit_call(model.fit,
-            problem["X_train"],
-            problem["y_train"],
-            variable_names=problem["variable_names"],
-        )
-        result = _score_regression(
-            {
-                "expression": str(model.sympy()),
-                "notes": "PySR uses Julia CPU workers; CUDA is not used by this baseline.",
-            },
-            problem["y_test"],
-            lambda: model.predict(problem["X_test"]),
+        fit_call(model.fit, transform(problem["X_train"]), problem["y_train"],
+                 variable_names=[*names, alias] if term else names)
+        expression = model.sympy()
+        if term:
+            expression = prior_protocol.back_substitute(expression, alias, term, names)
+        result = _score_regression_model(
+            {"expression": str(expression), "notes": "PySR uses Julia CPU workers; CUDA is not used by this baseline."},
+            problem, lambda X: model.predict(transform(X)),
         )
     else:
         if name in {"sindy", "pysindy"}:
@@ -1398,12 +1536,11 @@ def run_regression(problem, case, *, pretrain_cache=None):
             reuse_pretraining = params.pop("reuse_pretraining_within_case", False)
         model = _new_model(name, params)
         if name == "llmsr":
-            fit_call(model.fit,
-                problem["X_train"],
-                problem["y_train"],
-                variable_names=problem["variable_names"],
-                target_name=problem["target"],
-            )
+            names = problem["variable_names"]
+            aliases = [f"x{i + 1}" for i in range(len(names))]
+            fit_call(model.fit, problem["X_train"], problem["y_train"],
+                     variable_names=aliases if anonymous else names,
+                     target_name="y" if anonymous else problem["target"])
         elif name in {"sindy", "pysindy", "e2e", "sisso"}:
             fit_call(model.fit,
                 problem["X_train"],
@@ -1422,7 +1559,14 @@ def run_regression(problem, case, *, pretrain_cache=None):
             )
         else:
             expression = str(model.best_expression_)
-        result = _score_regression(
+            if anonymous:
+                import sympy as sp
+
+                parsed = expression_sympy(expression, aliases)
+                if parsed is None:
+                    raise ValueError("Unable to map anonymized expression to original variables")
+                expression = str(parsed.xreplace(dict(zip(map(sp.Symbol, aliases), map(sp.Symbol, names), strict=True))))
+        result = _score_regression_model(
             {
                 "expression": expression,
                 "notes": (
@@ -1443,8 +1587,8 @@ def run_regression(problem, case, *, pretrain_cache=None):
                     )
                 ),
             },
-            problem["y_test"],
-            lambda: model.predict(problem["X_test"]),
+            problem,
+            model.predict,
         )
     for key, value in _model_stop_reason(model).items():
         result.setdefault(key, value)
@@ -1518,26 +1662,38 @@ def run_regression(problem, case, *, pretrain_cache=None):
     if isinstance(ic_config, dict) and isinstance(ic_config.get("targets"), dict):
         ic_config = ic_config["targets"].get(problem["target"])
     _apply_information_criteria(result, ic_config)
+    _apply_training_information_criteria(
+        result, ic_config,
+        lambda: regression_training_information_criteria(result.get("expression"), problem))
     result.update(
         expression_metrics(
             result.get("expression"),
             problem.get("ground_truth"),
             problem["variable_names"],
+            metric_version=case.get("metric_protocol_version"),
         )
     )
+    if prior:
+        from kd.evaluation.rewrite_recovery import rewrite_tolerant_recovery
+
+        result["prior_intervention"] = prior
+        result["prior_rewrite_recovery"] = rewrite_tolerant_recovery(
+            result.get("expression"), problem.get("ground_truth"), problem["variable_names"])
+        if prior["condition"] == "misleading":
+            result["prior_decoy_adopted"] = prior_protocol.adopted_term(
+                result.get("expression"), term, problem["variable_names"])
     if case["task"] == "ode":
         result["metric_target"] = "state_time_derivative"
     if case["dataset"].startswith("fde_"):
         result["metric_target"] = "observed_response"
-    if case["dataset"] == "pyqg_subgrid":
+    if case["dataset"] == "pyqg_subgrid" and not case.get("hcg_fold"):
         from kd.evaluation.closure import finish
         result = finish(result, problem, model)
     return result
 
 
-def _slice_pde_time(dataset, start, stop):
-    """Compatibility entrypoint for the shared grid slicing helper."""
-    return slice_pde_time(dataset, start, stop)
+# Historical import used by callers of the runner.
+_slice_pde_time = slice_pde_time
 
 
 def _linear_term_map(expression, variable_names=()):
@@ -1585,45 +1741,42 @@ def _pde_rhs_sympy(expression, variable_names=()):
 
 
 def pde_pic_candidate(expression):
-    """Translate a linear scalar PDE RHS into the bounded PIC term grammar.
+    """Translate a linear scalar PDE RHS into the PIC monomial term grammar.
 
-    Coefficients are returned in the exact same order as term names.  The
-    conversion is deliberately strict: an unsupported nonlinear composition is
-    an evaluator abstention, never a silently simplified or dropped term.
+    Each additive term must be a real numeric coefficient times a monomial in
+    ``u, u_x, u_xx, u_xxx, x`` with non-negative integer powers.  Coefficients
+    are returned in the same order as the canonical term names.  The
+    conversion is deliberately strict: an unsupported composition (division by
+    a field, transcendental functions, non-finite coefficients) is an evaluator
+    abstention, never a silently simplified or dropped term.
     """
     import sympy as sp
 
-    from kd.metrics import SUPPORTED_TERMS
+    from kd.metrics import MONOMIAL_FACTORS, PICError, monomial_term_name, ordered_terms
 
     parsed = _pde_rhs_sympy(expression)
     if parsed is None:
         raise ValueError("PIC requires a parseable explicit scalar u_t equation")
-    symbols = {name: sp.Symbol(name) for name in ("u", "u_x", "u_xx", "u_xxx")}
-    templates = {
-        "1": sp.Integer(1),
-        "u": symbols["u"],
-        "u_x": symbols["u_x"],
-        "u_xx": symbols["u_xx"],
-        "u_xxx": symbols["u_xxx"],
-        "u*u_x": symbols["u"] * symbols["u_x"],
-        "u*u_xx": symbols["u"] * symbols["u_xx"],
-        "u*u_xxx": symbols["u"] * symbols["u_xxx"],
-        "u^2": symbols["u"] ** 2,
-        "u^3": symbols["u"] ** 3,
-    }
-    coefficients = {name: 0.0 for name in SUPPORTED_TERMS}
+    symbols = {sp.Symbol(name): name for name in MONOMIAL_FACTORS}
+    coefficients = {}
     for additive_term in sp.Add.make_args(sp.expand(parsed)):
         coefficient, symbolic = additive_term.as_coeff_Mul()
-        if not coefficient.is_number or not coefficient.is_real:
+        if not coefficient.is_number or not coefficient.is_real or not coefficient.is_finite:
             raise ValueError(f"PIC term has a non-numeric coefficient: {additive_term}")
-        matches = [
-            name for name, template in templates.items()
-            if sp.simplify(symbolic - template) == 0
-        ]
-        if len(matches) != 1:
-            raise ValueError(f"PIC does not support candidate term: {symbolic}")
-        coefficients[matches[0]] += float(coefficient)
-    terms = tuple(name for name in SUPPORTED_TERMS if abs(coefficients[name]) > 1e-12)
+        powers = {}
+        for factor in sp.Mul.make_args(symbolic):
+            base, power = factor.as_base_exp()
+            if factor == 1:
+                continue
+            if base not in symbols or not (power.is_Integer and power > 0):
+                raise ValueError(f"PIC does not support candidate term: {symbolic}")
+            powers[symbols[base]] = powers.get(symbols[base], 0) + int(power)
+        try:
+            name = monomial_term_name(powers)
+        except PICError as exc:
+            raise ValueError(f"PIC does not support candidate term: {symbolic} ({exc})") from exc
+        coefficients[name] = coefficients.get(name, 0.0) + float(coefficient)
+    terms = ordered_terms([name for name, value in coefficients.items() if abs(value) > 1e-12])
     if not terms:
         raise ValueError("PIC candidate has no nonzero supported RHS terms")
     return terms, tuple(coefficients[name] for name in terms)
@@ -1778,22 +1931,31 @@ def pde_structure_metrics(expression, ground_truth):
     return result
 
 
-def pde_equation_residual(expression, dataset):
-    """Evaluate a scalar discovered RHS against finite-difference u_t on held-out frames."""
+def _pde_derivative_namespace(dataset, *, derivatives=None):
+    """Shared finite-difference term namespace and u_t target of a scalar grid view.
+
+    Returns ``None`` when the view is not a scalar field with at least three
+    frames.  Used by both the held-out equation residual and the training IC so
+    every method is scored against the same derivative estimates.
+    """
     import numpy as np
-    import sympy as sp
 
     if dataset.n_response != 1:
-        return {}
+        return None
     field = np.asarray(dataset.usol if dataset.legacy else dataset.usol[0], dtype=float)
     if field.shape[-1] < 3:
-        return {}
+        return None
     namespace = {"u": field, "u1": field}
-    fde = bool(getattr(dataset, "protocol_metadata", {}).get("pde_protocol_version"))
     axes = np.meshgrid(*dataset.coords_spatial.values(), dataset.t, indexing="ij")
     for index, (name, values) in enumerate(zip(dataset.coords_spatial, axes)):
         namespace.update({name: values, "xyz"[index]: values, f"x{index + 1}": values})
     namespace["t"] = axes[-1]
+    if derivatives is not None:
+        if len(dataset.spatial_vars) != 1:
+            raise ValueError("Reference derivatives require a scalar one-dimensional PDE grid")
+        supplied = derivatives.for_grid(dataset.x, dataset.t)
+        namespace.update({key: value for key, value in supplied.items() if key != "u_t"})
+        return namespace, field, supplied["u_t"]
     for axis, (name, coordinate) in enumerate(dataset.coords_spatial.items()):
         suffix = {"x1": "x", "x2": "y", "x3": "z"}.get(name, name)
         first = np.gradient(field, coordinate, axis=axis, edge_order=2)
@@ -1811,6 +1973,25 @@ def pde_equation_residual(expression, dataset):
             axis=1,
             edge_order=2,
         )
+    ut = np.gradient(field, dataset.t, axis=-1, edge_order=2)
+    return namespace, field, ut
+
+
+def _pde_scoring_start(dataset):
+    """Legacy views share a rollout initial frame; FDE blocks are disjoint."""
+    return 0 if getattr(dataset, "protocol_metadata", {}).get("pde_protocol_version") else 1
+
+
+def pde_equation_residual(expression, dataset, *, derivatives=None):
+    """Evaluate a discovered RHS on the fixed held-out derivative view."""
+    import numpy as np
+    import sympy as sp
+
+    prepared = _pde_derivative_namespace(dataset, derivatives=derivatives)
+    if prepared is None:
+        return {}
+    namespace, field, ut = prepared
+    start = _pde_scoring_start(dataset)
     parsed = _pde_rhs_sympy(expression, tuple(namespace))
     if parsed is None:
         return {"equation_residual_status": "abstain_unsupported_expression"}
@@ -1820,7 +2001,7 @@ def pde_equation_residual(expression, dataset):
     if parsed.has(sp.zoo, sp.oo, -sp.oo, sp.nan):
         return {"equation_residual_status": "nonfinite_candidate",
                 "equation_residual_points": 0,
-                "equation_residual_total_points": int(field[..., (0 if fde else 1):].size),
+                "equation_residual_total_points": int(field[..., start:].size),
                 "equation_residual_finite_coverage": 0.0}
     try:
         rhs = sp.lambdify(free, parsed, modules="numpy")(
@@ -1829,10 +2010,6 @@ def pde_equation_residual(expression, dataset):
         rhs = np.broadcast_to(np.asarray(rhs, dtype=float), field.shape)
     except (TypeError, ValueError, ZeroDivisionError, FloatingPointError):
         return {"equation_residual_status": "abstain_evaluation_error"}
-    ut = np.gradient(field, dataset.t, axis=-1, edge_order=2)
-    # Legacy views share a rollout initial frame. FDE blocks are disjoint and
-    # every test frame belongs to the scoring domain.
-    start = 0 if fde else 1
     target, prediction = ut[..., start:].reshape(-1), rhs[..., start:].reshape(-1)
     target_finite = np.isfinite(target)
     prediction_finite = np.isfinite(prediction)
@@ -1854,6 +2031,62 @@ def pde_equation_residual(expression, dataset):
         "equation_residual_mse": scores["test_mse"],
         "equation_residual_nrmse": scores["test_nrmse"],
     })
+    return result
+
+
+def pde_training_information_criteria(expression, train_dataset, *, derivatives=None):
+    """Training AIC/BIC on the shared derivative channel of the training view.
+
+    Every training frame is scored, so all methods on the same dataset/split
+    share identical observations regardless of their own derivative estimator.
+    """
+    from kd.evaluation.information_criteria import TRAINING_IC_PROTOCOL, expression_training_ic
+
+    prepared = _pde_derivative_namespace(train_dataset, derivatives=derivatives)
+    if prepared is None:
+        return {"information_criterion_status": "abstained_unsupported_pde_view",
+                "information_criterion_protocol": TRAINING_IC_PROTOCOL}
+    namespace, field, ut = prepared
+    parsed = _pde_rhs_sympy(expression, tuple(namespace))
+    if parsed is None:
+        return {"information_criterion_status": "abstained_unsupported_expression",
+                "information_criterion_protocol": TRAINING_IC_PROTOCOL}
+    result = expression_training_ic(parsed, namespace, ut)
+    result["information_criterion_target"] = (
+        "reference_exact_u_t_training_frames" if derivatives is not None
+        else "finite_difference_u_t_training_frames"
+    )
+    return result
+
+
+def _regression_namespace(names, X):
+    """Map declared variable names (and positional x1.. aliases) to columns."""
+    namespace = {}
+    for index, name in enumerate(names):
+        namespace[str(name)] = X[:, index]
+    for index in range(X.shape[1]):
+        namespace.setdefault(f"x{index + 1}", X[:, index])
+        namespace.setdefault(f"X{index}", X[:, index])
+        namespace.setdefault(f"x_{index}", X[:, index])
+    return namespace
+
+
+def regression_training_information_criteria(expression, problem):
+    """Training AIC/BIC of an algebraic/ODE-RHS expression on the shared training arrays."""
+    import numpy as np
+
+    from kd.evaluation.information_criteria import TRAINING_IC_PROTOCOL, expression_training_ic
+
+    parsed = expression_sympy(expression, problem["variable_names"])
+    if parsed is None:
+        return {"information_criterion_status": "abstained_unsupported_expression",
+                "information_criterion_protocol": TRAINING_IC_PROTOCOL}
+    X = np.asarray(problem["X_train"], dtype=float)
+    if X.ndim == 1:
+        X = X.reshape(-1, 1)
+    result = expression_training_ic(parsed, _regression_namespace(problem["variable_names"], X),
+                                    problem["y_train"])
+    result["information_criterion_target"] = "shared_training_response"
     return result
 
 
@@ -1879,42 +2112,6 @@ def pde_rollout_metrics(model, dataset, split):
         "native_rollout_r2": scores["test_r2"],
         "native_rollout_source": "model_predict",
     }
-
-
-def _symbolic_pde_rhs(expression, state, dataset):
-    """Evaluate a discovered scalar PDE RHS on one spatial state."""
-    import numpy as np
-    import sympy as sp
-
-    if dataset.n_response != 1:
-        raise ValueError("Symbolic rollout currently supports one response field")
-    state = np.asarray(state, dtype=float)
-    namespace = {"u": state, "u1": state}
-    for axis, (name, coordinate) in enumerate(dataset.coords_spatial.items()):
-        suffix = {"x1": "x", "x2": "y", "x3": "z"}.get(name, name)
-        first = np.gradient(state, coordinate, axis=axis, edge_order=2)
-        second = np.gradient(first, coordinate, axis=axis, edge_order=2)
-        third = np.gradient(second, coordinate, axis=axis, edge_order=2)
-        namespace[f"u_{suffix}"] = first
-        namespace[f"u_{suffix * 2}"] = second
-        namespace[f"u_{suffix * 3}"] = third
-    if len(dataset.spatial_vars) >= 2:
-        first_name = {"x1": "x", "x2": "y"}.get(dataset.spatial_vars[0], dataset.spatial_vars[0])
-        second_name = {"x1": "x", "x2": "y"}.get(dataset.spatial_vars[1], dataset.spatial_vars[1])
-        namespace[f"u_{first_name}{second_name}"] = np.gradient(
-            namespace[f"u_{first_name}"],
-            dataset.coords_spatial[dataset.spatial_vars[1]],
-            axis=1,
-            edge_order=2,
-        )
-    parsed = _pde_rhs_sympy(expression, tuple(namespace))
-    if parsed is None:
-        raise ValueError("Expression cannot be converted to an explicit PDE RHS")
-    free = sorted(parsed.free_symbols, key=str)
-    if any(str(symbol) not in namespace for symbol in free):
-        raise ValueError("Expression contains unsupported functions or symbols")
-    rhs = sp.lambdify(free, parsed, modules="numpy")(*(namespace[str(symbol)] for symbol in free))
-    return np.broadcast_to(np.asarray(rhs, dtype=float), state.shape)
 
 
 def _spectral_pde_rhs(expression, state, dataset):
@@ -2058,11 +2255,36 @@ def _linear_expression(names, coeffs):
 def run_pde(dataset, case):
     import numpy as np
 
+    if requires_clean_field(case):
+        spec = case.get("clean_field")
+        if (not spec or spec["replicate"] != case["batch"] or
+                getattr(dataset, "protocol_metadata", {}).get("clean_field_sha256") != spec["sha256"]):
+            raise ValueError("PDE training requires the verified clean_field for this batch")
     name, params, options = case["model"], copy.deepcopy(case["model_params"]), case["run_params"]
+    prior = prior_protocol.configuration(case, "PDE")
+    if prior:
+        if name != "pdefind" or prior["condition"] == "anonymous_none":
+            raise ValueError(f"Unsupported PDE prior for {name}")
+        if prior.get("term"):
+            params.update(prior_terms=[prior["term"]], prior_threshold_scale=prior["threshold_scale"])
     candidate_space_label = params.pop("candidate_space_label", "configured_fallback")
+    if params.get("excluded_operations"):
+        # Beyond-Library ablation of an explicit operator grammar (DISCOVER).
+        if name != "dscv":
+            raise ValueError(f"excluded_operations is not supported for PDE method {name}")
+        params = _exclude_operator_tokens(params, tuple(params.pop("excluded_operations")))
     dataset = prepare_pde(dataset, name)
     fractional_split = None
-    if case.get("fde_pde_protocol_version"):
+    train_derivatives = test_derivatives = None
+    if case.get("differentiation_intervention"):
+        if name not in differentiation.PDE_METHODS:
+            raise ValueError("Method is outside the Differentiation PDE scope")
+        train_dataset, evaluation_dataset, split_index, train_derivatives, test_derivatives = (
+            differentiation.pde_from_view(input_directory(ROOT, "input_views"), case)
+        )
+    elif case.get("sampling_intervention"):
+        train_dataset, evaluation_dataset, split_index = pde_from_view(input_directory(ROOT, "input_views"), case)
+    elif case.get("fde_pde_protocol_version"):
         from kd.evaluation.fractional import temporal_views
         train_dataset, evaluation_dataset, fractional_split = temporal_views(dataset, options["test_size"])
         split_index = fractional_split["test_frame_start"]
@@ -2070,6 +2292,7 @@ def run_pde(dataset, case):
         train_dataset, evaluation_dataset, split_index = temporal_block_holdout(
             dataset, options["test_size"]
         )
+    train_dataset, noise_evidence = pde_observations(train_dataset, evaluation_dataset, case)
     model = None
     if name == "reference":
         from kd.evaluation.reference import abstain
@@ -2137,6 +2360,8 @@ def run_pde(dataset, case):
                     "random_state": case["seed"],
                 }
             )
+            if train_derivatives is not None:
+                kwargs["derivatives"] = train_derivatives
             model.import_dataset(train_dataset, **kwargs)
             found = fit_call(model.train, n_epochs=options["dscv_epochs"], verbose=False)
             from kd.model.discover.export import scalar_pde_rhs
@@ -2178,12 +2403,15 @@ def run_pde(dataset, case):
                 ),
             }
         elif name == "sga":
-            fit_call(model.fit_dataset, train_dataset, problem_name=case["dataset"])
+            kwargs = {"derivatives": train_derivatives} if train_derivatives is not None else {}
+            fit_call(model.fit_dataset, train_dataset, problem_name=case["dataset"], **kwargs)
             result = {
                 "expression": model.best_expression_,
                 "native_expression_display": str(model.best_pde_),
                 "equation_export_status": model.equation_export_status_,
-                "aic": float(model.best_score_),
+                # SGA's own selection score 2*AIC_ratio*k + 2*ln(MSE) (no n):
+                # not the benchmark's Gaussian AIC, so it never uses that name.
+                "sga_native_aic": float(model.best_score_),
                 "sga_division_mode": model.division_mode,
                 "sga_numerical_rejections": getattr(model.context_, "numerical_rejections", 0),
             }
@@ -2218,14 +2446,17 @@ def run_pde(dataset, case):
                 "eqgpt_equation_form": model.equation_form,
                 "eqgpt_spatial_terms": model.spatial_terms if model.equation_form == "evolution_1d" else None,
                 "eqgpt_coefficient_export": model.coefficient_export_,
+                "eqgpt_surrogate_coefficient_export": model.surrogate_coefficient_export_,
+                "eqgpt_pinn_refinement": model.pinn_refinement_,
                 "reward": float(model.best_award_),
-                "notes": "EqGPT handbook pretraining excludes recognized names only. Explicit adapter exports surrogate least-squares coefficients, without upstream PINN refinement.",
+                "notes": "EqGPT handbook pretraining excludes recognized names only. Coefficient source and optional PINN stage are recorded explicitly; PINN shares the fit budget and uses training observations only.",
             }
             if model.best_expression_ is None:
                 result.update(status="error", error="EqGPT has no evaluable coefficient equation: "
                               + model.equation_export_status_)
         else:
-            fit_call(model.fit, train_dataset)
+            kwargs = {"derivatives": train_derivatives} if train_derivatives is not None else {}
+            fit_call(model.fit, train_dataset, **kwargs)
             if name == "pdefind":
                 expression = "u_t = " + _linear_expression(
                     model._feature_names, model.coefficients()
@@ -2279,7 +2510,26 @@ def run_pde(dataset, case):
         except (KeyError, ValueError):
             structural_truth = None
     ground_truth = PDE_REFERENCE_RHS.get(case["dataset"], structural_truth)
+    if prior:
+        result["prior_intervention"] = prior
+        if prior["condition"] == "misleading":
+            result["prior_decoy_adopted"] = prior_protocol.adopted_term(
+                result.get("expression"), prior["term"], ("u", "u_x", "u_xx", "u_xxx", "x"))
+    if noise_evidence is not None:
+        result["noise_intervention"] = noise_evidence
+    if "clean_field" in case:
+        result["clean_field"] = copy.deepcopy(case["clean_field"])
+    if case.get("sampling_intervention"):
+        result["sampling_intervention"] = result_evidence(case)
+    if case.get("differentiation_intervention"):
+        result["differentiation_intervention"] = differentiation.evidence(case)
+        result["equation_residual_derivative_protocol"] = "clean_reference_spectral_rhs_v1"
     _apply_physics_informed_pic(result, train_dataset, case)
+    _apply_training_information_criteria(
+        result, case.get("evaluation", {}).get("information_criteria"),
+        lambda: pde_training_information_criteria(
+            result.get("expression"), train_dataset,
+            **({"derivatives": train_derivatives} if train_derivatives is not None else {})))
     result.update(pde_structure_metrics(result.get("expression"), ground_truth))
     if structural_truth and structural_truth != ground_truth:
         result["ground_truth_structure"] = structural_truth
@@ -2289,7 +2539,9 @@ def run_pde(dataset, case):
     if name == "sga" and model.best_expression_ is None:
         result["equation_residual_status"] = "abstain_native_export"
     else:
-        result.update(pde_equation_residual(result.get("expression"), evaluation_dataset))
+        result.update(pde_equation_residual(
+            result.get("expression"), evaluation_dataset,
+            **({"derivatives": test_derivatives} if test_derivatives is not None else {})))
     try:
         if fractional_split is None and model is not None and name in {"pdefind", "pdenet"}:
             result.update(pde_rollout_metrics(model, dataset, split_index))
@@ -2454,6 +2706,8 @@ def _base_row(case, instance=None, target=None):
         family=case.get("physical_family", case.get("family", case.get("task"))),
         target=target,
         runtime=None,
+        timing_protocol_version=TIMING_PROTOCOL,
+        runtime_semantics="fit_search_wall_only",
         peak_memory_mb=None,
         peak_gpu_memory_mb=None,
         cpu_seconds=None,
@@ -2467,7 +2721,7 @@ def _base_row(case, instance=None, target=None):
         exact_recovery=None,
         structural_recovery=None,
         exact_recovery_semantics=(
-            "additive_term_structure_ignoring_numeric_coefficients"
+            "bounded_syntactic_additive_support_ignoring_coefficients"
             if case.get("task") not in {"pde", "steady_pde"} else None
         ),
         structural_recovery_metric_version=(
@@ -2561,6 +2815,8 @@ def _base_row(case, instance=None, target=None):
 
 
 def _failure(case, exc, instance=None, target=None, ground_truth=None):
+    from kd.dataset._chromatography import NAMES as CHROMATOGRAPHY_NAMES
+
     row = _base_row(case, instance, target)
     if ground_truth:
         row.update(
@@ -2577,6 +2833,8 @@ def _failure(case, exc, instance=None, target=None, ground_truth=None):
     )
     if (case["task"] == "green" or case["dataset"] == "pyqg_subgrid" or case["dataset"].startswith(("dso_file_", "fde_"))) and isinstance(exc,FileNotFoundError):
         row.update(status="error")
+    if case.get("hcg_fold") and case["dataset"] in CHROMATOGRAPHY_NAMES:
+        row["status"] = "error"
     if case["dataset"].startswith("fde_") and "source_blocked" in str(exc):
         row.update(status="skipped")
     elif case.get("fde_pde_protocol_version") and isinstance(exc, SkipCase):
@@ -2596,6 +2854,24 @@ def _failure(case, exc, instance=None, target=None, ground_truth=None):
 
 
 def _case_problems(dataset, case):
+    problems = _build_case_problems(dataset, case)
+    if "approved_input_sha256" in case and not requires_clean_field(case):
+        return verify_regression_inputs(problems, case["approved_input_sha256"])
+    return problems
+
+
+def _build_case_problems(dataset, case):
+    if case.get("hcg_fold"):
+        from kd.benchmark_hcg import problems
+        return problems(dataset, case)
+    from kd.dataset._chromatography import NAMES as CHROMATOGRAPHY_NAMES
+
+    if case["dataset"] in CHROMATOGRAPHY_NAMES:
+        raise ValueError("Chromatography requires an explicit held-out physical condition")
+    if case.get("differentiation_intervention") and case["task"] == "ode":
+        return differentiation.regression_from_view(input_directory(ROOT, "input_views"), case)
+    if case.get("sampling_intervention") and case["task"] in {"sr", "ode"}:
+        return regression_from_view(input_directory(ROOT, "input_views"), case)
     if case["task"] in {"pde", "steady_pde"}:
         from kd.benchmark_capabilities import validate_pde
         validate_pde(dataset, case.get("reference_adapter", case["model"]))
@@ -2617,7 +2893,19 @@ def _run_problem(dataset, problem, case, pretrain_cache):
         return run(dataset,problem,case)
     if case["model"] in {"pdefind_nd", "implicit_pde"}:
         from kd.evaluation.equation import run
-        return run(dataset, problem, case)
+        result = run(dataset, problem, case)
+        if case["task"] == "pde" and isinstance(result, dict):
+            # Score against the same shared training view as every other PDE
+            # method (not the method's own gap-split view) so IC values are
+            # comparable within a dataset.
+            def compute():
+                common = prepare_pde(dataset, "sindy")
+                train_view, _, _ = temporal_block_holdout(common, case["run_params"]["test_size"])
+                return pde_training_information_criteria(result.get("expression"), train_view)
+
+            _apply_training_information_criteria(
+                result, case.get("evaluation", {}).get("information_criteria"), compute)
+        return result
     return run_pde(dataset, case) if problem is None else run_regression(
         problem, case, pretrain_cache=pretrain_cache)
 
@@ -2718,7 +3006,8 @@ def run_case(case, work_dir=None, checkpoint=None, *, selection=None, cache_root
                                 target,
                                 problem.get("ground_truth") if problem else case.get("ground_truth"),
                             )
-                    row["runtime"] = time.perf_counter() - start
+                    row["pipeline_runtime_seconds"] = time.perf_counter() - start
+                    finalize_timing(row)
                     row["peak_memory_mb"] = monitor.peak_memory_mb
                     row["peak_gpu_memory_mb"] = monitor.peak_gpu_memory_mb
                     append(row)
@@ -2744,7 +3033,7 @@ def run_case(case, work_dir=None, checkpoint=None, *, selection=None, cache_root
         targets = _declared_targets(case)
         if targets and not rows:
             for target, truth in targets:
-                append(_failure(case, exc, case["dataset"], target, truth))
+                append(_failure(case, exc, case.get("hcg_instance") or case["dataset"], target, truth))
         else:
             append(_failure(case, exc))
     if selection and not rows:
@@ -2803,6 +3092,15 @@ CSV_FIELDS = [
     "fit_seconds",
     "score_seconds",
     "setup_seconds",
+    "timing_protocol_version", "runtime_semantics", "pipeline_runtime_seconds",
+    "end_to_end_wall_seconds",
+    "expression_evaluation_protocol", "expression_evaluator_seconds",
+    "structural_evaluator_status", "structural_evaluator_error",
+    "expression_evaluator_error", "expression_evaluator_limits", "structural_work_units",
+    "algebraic_evaluator_status", "approximate_equivalence",
+    "approximate_equivalence_status", "approximate_equivalence_common_probes",
+    "approximate_equivalence_probe_coverage", "approximate_equivalence_total_probes",
+    "approximate_equivalence_error",
     "worker_elapsed_seconds",
     "cpu_seconds", "gpu_occupied_seconds", "gpu_occupied_source",
     "resource_slot", "resource_policy", "resource_policy_hash", "resource_limit",
@@ -2904,7 +3202,20 @@ CSV_FIELDS = [
     "reward",
     "aic",
     "bic",
+    "aicc",
+    "aic_submitted",
+    "bic_submitted",
+    "aicc_submitted",
+    "sga_native_aic",
     "information_criterion_status",
+    "information_criterion_protocol",
+    "information_criterion_parameter_rule",
+    "information_criterion_target",
+    "information_criterion_refit_status",
+    "information_criterion_error",
+    "information_criterion_seconds",
+    "training_rss",
+    "training_rss_submitted",
     "information_criterion_data_role",
     "information_criterion_provenance",
     "method_provenance",
@@ -2928,6 +3239,9 @@ CSV_FIELDS = [
 
 
 AGGREGATE_FIELDS = [
+    "timing_protocol_version", "runtime_semantics", "runtime_measured_rows",
+    "fit_seconds_total", "score_seconds_total", "setup_seconds_total",
+    "approximate_equivalence_rate", "approximate_equivalence_evaluable",
     "coefficient_error_metric_version",
     "method_config_hash", "execution_policy_hash", "evaluation_protocol_hash", "experiment_identity_hash",
     "benchmark_role", "profile", "regime",
@@ -3015,15 +3329,20 @@ def aggregate_results(rows):
         # Actual row timing wins over an unbound hash from an adapter-only fixture.
         if row.get("execution_policy"):
             dimensions = (*dimensions[:3], execution_policy_hash(row["execution_policy"]), *dimensions[4:])
-        common = (version, coefficient_version, execution, data_version, resource_hash, *dimensions)
+        timing_version = row.get("timing_protocol_version", "legacy-inclusive/unknown")
+        common = (timing_version, version, coefficient_version, execution, data_version, resource_hash, *dimensions)
         groups.setdefault((*common, "all_configurations", "all", "all", "all"), []).append(row)
         groups.setdefault((*common, row.get("method_config_hash", "legacy/unknown"),
                            scientific_task, row["task"], row["model"]), []).append(row)
     aggregates = []
-    for (version, coefficient_version, execution, data_version, resource_hash, role, profile, regime, timing_hash,
+    for (timing_version, version, coefficient_version, execution, data_version, resource_hash, role, profile, regime, timing_hash,
          evaluation_hash, identity_hash, config_hash, scientific_task, task, model), group in sorted(groups.items(), key=repr):
-        statuses = [row.get("status") for row in group]
-        runtimes = _numeric_values(group, "runtime")
+        statuses = Counter(row.get("status") for row in group)
+        reasons = Counter(row.get("stop_reason", "unknown") for row in group)
+        sources = Counter(row.get("stop_reason_source", "unknown") for row in group)
+        reason_counts = {reason: reasons[reason] for reason in (*STOP_REASONS, "unknown")}
+        approximate = _numeric_values(group, "approximate_equivalence")
+        runtimes = _numeric_values(group, "fit_seconds" if timing_version == TIMING_PROTOCOL else "runtime")
         memories = _numeric_values(group, "peak_memory_mb")
         gpu_memories = _numeric_values(group, "peak_gpu_memory_mb")
         cpu_seconds = _numeric_values(group, "cpu_seconds")
@@ -3071,18 +3390,21 @@ def aggregate_results(rows):
             values = _numeric_values(group, key)
             return sum(values) / len(values) if values else None
 
-        ordered_runtime = sorted(runtimes)
-        middle = len(ordered_runtime) // 2
-        median = None
-        if ordered_runtime:
-            median = (
-                ordered_runtime[middle]
-                if len(ordered_runtime) % 2
-                else (ordered_runtime[middle - 1] + ordered_runtime[middle]) / 2
-            )
+        support_rate = (
+            sum(support_recovered) / len(support_eligible)
+            if support_eligible and len(support_recovered) == len(support_valid) else None
+        )
         count = len(group)
         aggregates.append(
             {
+                "timing_protocol_version": timing_version,
+                "runtime_semantics": "fit_search_wall_only" if timing_version == TIMING_PROTOCOL else "legacy_inclusive_not_fit_time",
+                "runtime_measured_rows": len(runtimes),
+                **{key + "_total": (sum(values) if values else None)
+                   for key in ("fit_seconds", "score_seconds", "setup_seconds")
+                   for values in [_numeric_values(group, key)]},
+                "approximate_equivalence_evaluable": len(approximate),
+                "approximate_equivalence_rate": sum(approximate) / len(approximate) if approximate else None,
                 "metric_protocol_version": version,
                 "coefficient_error_metric_version": coefficient_version,
                 "execution_protocol_version": execution,
@@ -3093,7 +3415,7 @@ def aggregate_results(rows):
                 "evaluation_protocol_hash": evaluation_hash, "experiment_identity_hash": identity_hash,
                 "benchmark_role": role, "profile": profile, "regime": regime,
                 "resource_slot": group[0].get("resource_slot", "unconstrained"),
-                "n_resource_limit": sum(row.get("stop_reason") == "resource_limit" for row in group),
+                "n_resource_limit": reasons["resource_limit"],
                 "cpu_seconds_total": sum(cpu_seconds) if cpu_seconds else None,
                 "cpu_seconds_mean": sum(cpu_seconds) / len(cpu_seconds) if cpu_seconds else None,
                 "cpu_seconds_measured_rows": len(cpu_seconds),
@@ -3104,18 +3426,9 @@ def aggregate_results(rows):
                 **{key + "_total": case_cost(key) for key in (
                     "preparation_cpu_seconds", "preparation_gpu_occupied_seconds",
                     "system_score_cpu_seconds", "system_score_gpu_occupied_seconds")},
-                "stop_reason_counts": {
-                    reason: sum(row.get("stop_reason", "unknown") == reason for row in group)
-                    for reason in (*STOP_REASONS, "unknown")
-                },
-                "stop_reason_rates": {
-                    reason: sum(row.get("stop_reason", "unknown") == reason for row in group) / count
-                    for reason in (*STOP_REASONS, "unknown")
-                },
-                "stop_reason_source_counts": {
-                    source: sum(row.get("stop_reason_source", "unknown") == source for row in group)
-                    for source in sorted({row.get("stop_reason_source", "unknown") for row in group})
-                },
+                "stop_reason_counts": reason_counts,
+                "stop_reason_rates": {reason: n / count for reason, n in reason_counts.items()},
+                "stop_reason_source_counts": dict(sorted(sources.items())),
                 "n_incomplete_target_manifests": len({
                     row.get("name") for row in group if row.get("target_manifest_complete") is False
                 }),
@@ -3125,15 +3438,15 @@ def aggregate_results(rows):
                 "n_cases": len({row.get("name") for row in group}),
                 "n_target_rows": count,
                 "n_rows": count,
-                "n_success": statuses.count("ok"),
-                "n_timeout": statuses.count("timeout"),
-                "n_error": statuses.count("error"),
-                "n_skipped": statuses.count("skipped"),
-                "success_rate": statuses.count("ok") / count if count else None,
-                "timeout_rate": statuses.count("timeout") / count if count else None,
-                "runtime_total_seconds": sum(runtimes),
+                "n_success": statuses["ok"],
+                "n_timeout": statuses["timeout"],
+                "n_error": statuses["error"],
+                "n_skipped": statuses["skipped"],
+                "success_rate": statuses["ok"] / count if count else None,
+                "timeout_rate": statuses["timeout"] / count if count else None,
+                "runtime_total_seconds": sum(runtimes) if runtimes else None,
                 "runtime_mean_seconds": sum(runtimes) / len(runtimes) if runtimes else None,
-                "runtime_median_seconds": median,
+                "runtime_median_seconds": median(runtimes) if runtimes else None,
                 "peak_memory_max_mb": max(memories) if memories else None,
                 "peak_memory_mean_mb": sum(memories) / len(memories) if memories else None,
                 "peak_gpu_memory_max_mb": max(gpu_memories) if gpu_memories else None,
@@ -3165,18 +3478,12 @@ def aggregate_results(rows):
                 ),
                 "coefficient_error_mean": mean("coefficient_error"),
                 "exact_symbolic_recovery_evaluable": len(support_recovered),
-                "exact_symbolic_recovery_rate": (
-                    sum(support_recovered) / len(support_eligible)
-                    if support_eligible and len(support_recovered) == len(support_valid) else None
-                ),
+                "exact_symbolic_recovery_rate": support_rate,
                 "pde_support_recovery_eligible": len(support_eligible),
                 "pde_support_parse_coverage": (
                     len(support_recovered) / len(support_valid) if support_valid else None
                 ),
-                "pde_support_recovery_rate": (
-                    sum(support_recovered) / len(support_eligible)
-                    if support_eligible and len(support_recovered) == len(support_valid) else None
-                ),
+                "pde_support_recovery_rate": support_rate,
                 "pde_support_recovery_conditional_rate": (
                     sum(support_recovered) / len(support_recovered) if support_recovered else None
                 ),
@@ -3192,22 +3499,26 @@ def aggregate_results(rows):
 
 
 def save_summary(output_dir, rows):
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    write_json(output_dir / "benchmark_summary.json", rows)
-    with (output_dir / "benchmark_summary.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_FIELDS, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(_json_safe(rows))
-    aggregates = aggregate_results(rows)
-    write_json(output_dir / "benchmark_aggregate.json", aggregates)
-    with (output_dir / "benchmark_aggregate.csv").open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=AGGREGATE_FIELDS, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(_json_safe(aggregates))
     from itertools import combinations
 
     from kd.evaluation import paired_comparison, seed_family_summary
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    def write_table(name, values, fields=None):
+        path = output_dir / f"benchmark_{name}"
+        write_json(path.with_suffix(".json"), values)
+        if fields is None:
+            fields = list(dict.fromkeys(key for row in values for key in row))
+        with path.with_suffix(".csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            if fields:
+                writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(_json_safe(values))
+
+    write_table("summary", rows, CSV_FIELDS)
+    write_table("aggregate", aggregate_results(rows), AGGREGATE_FIELDS)
 
     report_metrics = ("exact_recovery", "test_nrmse", "pde_support_recovery",
                       "equation_rollout_nrmse", "native_rollout_nrmse")
@@ -3216,7 +3527,7 @@ def save_summary(output_dir, rows):
     family_rows = [entry for metric in report_metrics
                    for entry in seed_family_summary(method_rows, metric)]
     paired_rows = []
-    models = sorted({row.get("model") for row in rows if row.get("model") and row.get("model") != "reference"})
+    models = sorted({row["model"] for row in method_rows if row.get("model")})
     for metric in report_metrics:
         for model_a, model_b in combinations(models, 2):
             try:
@@ -3230,19 +3541,8 @@ def save_summary(output_dir, rows):
                 continue
             if entry["n_model_a_evaluable"] or entry["n_model_b_evaluable"]:
                 paired_rows.append(entry)
-    write_json(output_dir / "benchmark_seed_family.json", family_rows)
-    write_json(output_dir / "benchmark_paired.json", paired_rows)
-
-    def write_dynamic_csv(path, values):
-        fields = list(dict.fromkeys(key for value in values for key in value))
-        with path.open("w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
-            if fields:
-                writer.writeheader()
-                writer.writerows(_json_safe(values))
-
-    write_dynamic_csv(output_dir / "benchmark_seed_family.csv", family_rows)
-    write_dynamic_csv(output_dir / "benchmark_paired.csv", paired_rows)
+    write_table("seed_family", family_rows)
+    write_table("paired", paired_rows)
 
 
 def _pde_target_bindings(case, dataset=None):
@@ -3261,6 +3561,12 @@ def _pde_target_bindings(case, dataset=None):
 
 def _declared_targets(case):
     """Target-level failure accounting from predeclared truth, never fitted outputs."""
+    from kd.dataset._chromatography import TARGETS as CHROMATOGRAPHY_TARGETS
+
+    if case.get("hcg_fold") and case["hcg_fold"].get("targets"):
+        return [(target, None) for target in case["hcg_fold"]["targets"]]
+    if case["dataset"] in CHROMATOGRAPHY_TARGETS:
+        return [(target, None) for target in CHROMATOGRAPHY_TARGETS[case["dataset"]]]
     if case["dataset"].startswith("fde_"):
         if case["task"] == "pde":
             return _pde_target_bindings(case)
@@ -3313,7 +3619,9 @@ def _case_failure_targets(case, exc):
     """Retain counts known before loading, even if generation fails or times out."""
     params = case["dataset_params"]
     known_instances = True
-    if case["dataset"] in {"solid_dif", "solid_strain_stress", "solid_hardening"}:
+    if case.get("hcg_fold") and case.get("hcg_instance"):
+        instances = [case["hcg_instance"]]
+    elif case["dataset"] in {"solid_dif", "solid_strain_stress", "solid_hardening"}:
         from kd.dataset._domain import constitutive_instance_specs
 
         try:
@@ -3346,6 +3654,7 @@ def _case_failure_targets(case, exc):
 def _prepare_targets(case):
     """Enumerate instance/target identities before fitting, including setup failures."""
     import numpy as np
+    from kd.dataset._chromatography import NAMES as CHROMATOGRAPHY_NAMES
 
     random.seed(case["seed"])
     np.random.seed(case["seed"])
@@ -3367,7 +3676,16 @@ def _prepare_targets(case):
                         actual = targets(dataset)
                         spec["equation_targets"] = [t.to_dict() for t in actual]
                         if not problem and len(actual) == 1:
-                            spec["data_metadata"] = equation_spec(dataset, actual[0])
+                            spec["data_metadata"] = equation_spec(dataset, actual[0], spatial_order=case["model_params"].get("spatial_order", 2))
+                    if case["task"] == "pde" and case.get("noise_intervention"):
+                        prepared = prepare_pde(dataset, case["model"])
+                        train_view, test_view, _ = temporal_block_holdout(prepared, case["run_params"]["test_size"])
+                        _, noise_evidence = pde_observations(train_view, test_view, case)
+                        spec.setdefault("data_metadata", {})["noise_intervention"] = noise_evidence
+                    if case["task"] == "pde" and case.get("sampling_intervention"):
+                        spec.setdefault("data_metadata", {})["sampling_intervention"] = result_evidence(case)
+                    if case["task"] == "pde" and case.get("differentiation_intervention"):
+                        spec.setdefault("data_metadata", {})["differentiation_intervention"] = differentiation.evidence(case)
                     specs.append(spec)
             except Exception as exc:
                 declared = None
@@ -3377,6 +3695,8 @@ def _prepare_targets(case):
                     truths = dict(_declared_targets(case))
                     declared = [(f"d({name})/dt", truths.get(f"d({name})/dt"))
                                 for name in dataset.state_vars]
+                elif case["dataset"] in CHROMATOGRAPHY_NAMES:
+                    declared = _declared_targets(case)
                 elif hasattr(dataset, "target_name"):
                     declared = [(dataset.target_name, None)]
                 failed = _fallback_targets(case, exc, instance=instance,
@@ -3389,7 +3709,7 @@ def _prepare_targets(case):
                         target = next((t for t in actual if t.key == entry["target"]),
                                       actual[0] if len(actual) == 1 else None)
                         if target is not None:
-                            entry["data_metadata"] = equation_spec(dataset, target)
+                            entry["data_metadata"] = equation_spec(dataset, target, spatial_order=case["model_params"].get("spatial_order", 2))
                     entry["preparation_row"]["target_manifest_complete"] = True
                     entry["preparation_row"]["details"] = copy.deepcopy(
                         getattr(dataset, "protocol_metadata", {}))
@@ -3423,7 +3743,7 @@ def _new_attempt(directory):
 def _read_terminal(path, case, spec):
     if not path.exists():
         return None
-    row = json.loads(path.read_text(encoding="utf-8"))
+    row = read_json(path)
     if (not isinstance(row, dict) or row.get("status") not in TERMINAL_STATUSES
             or row.get("stop_reason") not in STOP_REASONS
             or row.get("name") != case["name"] or row.get("target_id") != spec["target_id"]
@@ -3436,22 +3756,32 @@ def _read_terminal(path, case, spec):
 def _target_result(directory, case, spec):
     """Recover a worker commit even if its parent died before updating the case."""
     target_dir = directory / "targets" / spec["target_id"]
-    for attempt in sorted((target_dir / "attempts").glob("[0-9]*")):
+    attempts = sorted((target_dir / "attempts").glob("[0-9]*"))
+    for attempt in attempts:
         reap_orphan(attempt)
     canonical = target_dir / "result.json"
     row = _read_terminal(canonical, case, spec)
     if row is not None:
         return row
-    for attempt in sorted((target_dir / "attempts").glob("[0-9]*")):
+    for attempt in attempts:
         if not (attempt / "result.json").exists() and (attempt / "supervision.json").exists():
-            outcome = json.loads((attempt / "supervision.json").read_text(encoding="utf-8"))
-            policy = json.loads((directory / "execution.json").read_text(encoding="utf-8"))
+            outcome = read_json(attempt / "supervision.json")
+            policy = read_json(directory / "execution.json")
             _commit_target_attempt(case, spec, attempt, policy, outcome)
         row = _read_terminal(attempt / "result.json", case, spec)
         if row is not None:
             write_json(canonical, row)
             return row
     return None
+
+
+def _merge_worker_times(row, outcome):
+    # The worker's final CPU measurement covers the last fraction of a poll.
+    # Descendant CPU time still comes from the parent process-tree sampler.
+    own_cpu = row.pop("_self_cpu_seconds", None)
+    row.update(outcome)
+    if own_cpu is not None and outcome.get("cpu_seconds") is not None:
+        row["cpu_seconds"] += max(0.0, own_cpu - outcome.get("worker_cpu_seconds", 0.0))
 
 
 def _commit_target_attempt(case, spec, attempt, policy, outcome):
@@ -3463,16 +3793,10 @@ def _commit_target_attempt(case, spec, attempt, policy, outcome):
     if row is None or outcome.get("timeout_phase") or outcome.get("resource_limit"):
         row = _worker_failure(case, spec, outcome, attempt / "run.log")
     else:
-        # The root's final self measurement covers the last fraction of a poll;
-        # descendants still come from the parent process-tree sampler.
-        sampled_root = outcome.get("worker_cpu_seconds", 0.0)
-        own_cpu = row.pop("_self_cpu_seconds", None)
-        cpu = outcome.get("cpu_seconds")
-        row.update(outcome)
-        if own_cpu is not None and cpu is not None:
-            row["cpu_seconds"] = cpu + max(0.0, own_cpu - sampled_root)
+        _merge_worker_times(row, outcome)
     row.update(target_id=spec["target_id"], attempt=int(attempt.name), execution_policy=policy)
     row.update(comparison_fields(case, policy))
+    finalize_timing(row)
     _finalize_stop_reason(row)
     write_json(attempt / "result.json", row)
     return row
@@ -3489,7 +3813,7 @@ def _worker_failure(case, spec, outcome, log_path):
         ground_truth_expression=spec.get("ground_truth"),
         recovery_eligible=recovery_eligibility(case, spec), recovery_evaluator_status="not_run",
         target_id=spec["target_id"], log_path=str(log_path),
-        runtime=outcome.get("worker_elapsed_seconds"), **outcome,
+        **outcome,
     )
     for key in ("split", "n_train", "n_test"):
         if key in spec:
@@ -3510,7 +3834,7 @@ def _launch_worker(case_path, attempt, policy, spec=None):
     else:
         write_json(attempt / "target.json", spec)
         command.extend(["--_target-file", str(attempt / "target.json")])
-    case = json.loads(Path(case_path).read_text(encoding="utf-8"))
+    case = read_json(case_path)
     return supervise(command, cwd=ROOT, log_path=attempt / "run.log",
                      phase_path=attempt / "phase.json", policy=policy, device=case["device"], model=case["model"])
 
@@ -3520,17 +3844,17 @@ def _ensure_target_plan(directory, case, policy):
         reap_orphan(attempt)
     plan_path = directory / "targets.json"
     if plan_path.exists():
-        return json.loads(plan_path.read_text(encoding="utf-8"))
+        return read_json(plan_path)
     # Preparation completion is also recoverable across a parent interruption.
     for path in sorted((directory / "preparation").glob("*/targets.json")):
-        specs = json.loads(path.read_text(encoding="utf-8"))
+        specs = read_json(path)
         write_json(plan_path, specs)
         return specs
     for path in sorted((directory / "preparation").glob("*/supervision.json")):
-        outcome = json.loads(path.read_text(encoding="utf-8"))
+        outcome = read_json(path)
         candidate = path.parent / "target_candidate.json"
         if candidate.exists() and not outcome.get("timeout_phase") and not outcome.get("resource_limit"):
-            specs = json.loads(candidate.read_text(encoding="utf-8"))
+            specs = read_json(candidate)
             write_json(path.parent / "targets.json", specs)
             write_json(plan_path, specs)
             return specs
@@ -3539,9 +3863,9 @@ def _ensure_target_plan(directory, case, policy):
     outcome = _launch_worker(live_case if live_case.exists() else directory / "case.json", attempt, policy)
     candidate = attempt / "target_candidate.json"
     if candidate.exists() and not outcome.get("timeout_phase") and not outcome.get("resource_limit"):
-        write_json(attempt / "targets.json", json.loads(candidate.read_text(encoding="utf-8")))
+        write_json(attempt / "targets.json", read_json(candidate))
     if (attempt / "targets.json").exists() and not outcome.get("timeout_phase") and not outcome.get("resource_limit"):
-        specs = json.loads((attempt / "targets.json").read_text(encoding="utf-8"))
+        specs = read_json(attempt / "targets.json")
     else:
         specs = _case_failure_targets(case, RuntimeError("Target preparation did not complete"))
         for spec in specs:
@@ -3573,8 +3897,8 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
     with case_lock(directory):
         request_path, policy_path = directory / "case.json", directory / "execution.json"
         if policy_path.exists():
-            if (stable_execution(json.loads(policy_path.read_text(encoding="utf-8"))) != stable_execution(policy)
-                    or canonical_case(json.loads(request_path.read_text(encoding="utf-8"))) != canonical_case(case)):
+            if (stable_execution(read_json(policy_path)) != stable_execution(policy)
+                    or canonical_case(read_json(request_path)) != canonical_case(case)):
                 raise ValueError("Case configuration or timing policy changed; use a new output directory")
             if not resume:
                 raise FileExistsError("Case already attempted; use --resume or a new output directory")
@@ -3613,7 +3937,7 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
             write_json(directory / "partial.json", rows)
         preparations = sorted((directory / "preparation").glob("*/supervision.json"))
         if preparations:
-            preparation = json.loads(preparations[-1].read_text(encoding="utf-8"))
+            preparation = read_json(preparations[-1])
             rows = [{**r, "preparation_cpu_seconds": preparation.get("cpu_seconds"),
                      "preparation_gpu_occupied_seconds": preparation.get("gpu_occupied_seconds")} for r in rows]
         if case["task"] == "ode":
@@ -3631,46 +3955,37 @@ def _score_ode_outputs(directory, case, rows, policy):
     for attempt in sorted(attempts.glob("[0-9]*")):
         reap_orphan(attempt)
         if not (attempt / "result.json").exists() and (attempt / "supervision.json").exists():
-            outcome = json.loads((attempt / "supervision.json").read_text(encoding="utf8"))
-            _commit_system_score(attempt, outcome)
+            outcome = read_json(attempt / "supervision.json")
+            _commit_system_score(attempt, outcome, case)
         if not result_path.exists() and (attempt / "result.json").exists():
-            write_json(result_path, json.loads((attempt / "result.json").read_text(encoding="utf8")))
+            write_json(result_path, read_json(attempt / "result.json"))
     if not result_path.exists():
         attempt = _new_attempt(attempts)
         outcome = supervise([sys.executable, "-m", "kd.evaluation.ode_worker", str(directory), str(attempt)],
                             cwd=ROOT, log_path=attempt / "run.log", phase_path=attempt / "phase.json", policy=policy,
                             device=case["device"])
-        data = _commit_system_score(attempt, outcome)
+        data = _commit_system_score(attempt, outcome, case)
         write_json(result_path, data)
-    data = json.loads(result_path.read_text(encoding="utf8"))
-    result = []
-    for row in rows:
-        metric = data["metrics"].get(row["instance"], {}).get(row["target"])
-        if metric is None:
-            metric = {"ode_rollout_protocol_version": "ode-rollout-v1",
-                      "equation_rollout_status": data.get("failure_status", "abstained_incomplete_system"),
-                      "equation_rollout_nrmse": None}
-        result.append({**row, **metric, "system_score_seconds": data["times"].get("score_seconds"),
-                       "system_score_cpu_seconds": data["times"].get("cpu_seconds"),
-                       "system_score_gpu_occupied_seconds": data["times"].get("gpu_occupied_seconds")})
-    return result
+    data = read_json(result_path)
+    return [{**row, **ode_score_fields(row, data)} for row in rows]
 
 
-def _commit_system_score(attempt, outcome):
+def _commit_system_score(attempt, outcome, case):
+    from kd.evaluation.ode_rollout import PROTOCOL
+
     path = attempt / "result.json"
     if path.exists():
-        return json.loads(path.read_text(encoding="utf8"))
+        return read_json(path)
     candidate = attempt / "candidate.json"
     if candidate.exists() and not outcome.get("timeout_phase") and not outcome.get("resource_limit"):
-        data = json.loads(candidate.read_text(encoding="utf8"))
-        own_cpu = data["times"].pop("_self_cpu_seconds", None)
-        data["times"].update(outcome)
-        if own_cpu is not None and outcome.get("cpu_seconds") is not None:
-            data["times"]["cpu_seconds"] += max(0.0, own_cpu - outcome.get("worker_cpu_seconds", 0))
+        data = read_json(candidate)
+        _merge_worker_times(data["times"], outcome)
     else:
         data = {"metrics": {}, "times": outcome, "failure_status":
                 "resource_limit" if outcome.get("resource_limit") else
                 "score_timeout" if outcome.get("timeout_phase") else "evaluator_error"}
+    settings = case.get("evaluation", {}).get("ode_rollout", {})
+    data["ode_rollout_protocol_version"] = settings.get("protocol", PROTOCOL)
     write_json(path, data)
     return data
 
@@ -3679,7 +3994,7 @@ def save_manifest(output, manifest):
     """Never relabel an existing result directory with another matrix or budget."""
     path = Path(output) / "benchmark_manifest.json"
     if path.exists():
-        previous = json.loads(path.read_text(encoding="utf-8"))
+        previous = read_json(path)
         for key in ("execution_protocol_version", "execution_policy", "resource_slots", "cases",
                     "identity", "parent_matrix_hash", "experiment_identity_hash", "benchmark_mode"):
             before, after = previous.get(key), manifest.get(key)
@@ -3774,13 +4089,13 @@ def main(argv=None):
     parser.add_argument("--_prepare-targets", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args._case_file:
-        case = json.loads(args._case_file.read_text(encoding="utf-8"))
+        case = read_json(args._case_file)
         directory = args._case_file.parent
         attempt = args._attempt_dir
         if attempt is None:
             parser.error("Internal worker requires --_attempt-dir")
         policy_path = directory / "execution_runtime.json"
-        policy = json.loads((policy_path if policy_path.exists() else directory / "execution.json").read_text(encoding="utf-8"))
+        policy = read_json(policy_path if policy_path.exists() else directory / "execution.json")
         with PhaseClock(attempt / "phase.json",
                         started=float(os.environ["KD_BENCHMARK_STARTED"]), policy=policy) as clock:
             if args._prepare_targets:
@@ -3791,12 +4106,13 @@ def main(argv=None):
                 return 0
             if args._target_file is None:
                 parser.error("Internal worker requires --_target-file")
-            spec = json.loads(args._target_file.read_text(encoding="utf-8"))
+            spec = read_json(args._target_file)
             row = run_case(case, attempt / "work", selection=spec,
                            cache_root=directory / "cache")[0]
             row.update(clock.times(), target_id=spec["target_id"], attempt=int(attempt.name),
                        execution_policy=policy, log_path=str(attempt / "run.log"))
             row["worker_elapsed_seconds"] = time.perf_counter() - clock.started
+            finalize_timing(row)
             # A fast phase can end between supervisor polls. Enforce its limit
             # before committing, so a late result is never accepted on resume.
             for phase, limit in (("setup", policy["setup_timeout"]),

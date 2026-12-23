@@ -10,7 +10,7 @@ import pytest
 import run_benchmark as benchmark
 from kd.dataset import ODEDataset
 from kd.evaluation.frozen_report import generate, load_frozen, tables
-from kd.evaluation.ode_rollout import evaluate, numeric_expression
+from kd.evaluation.ode_rollout import DEFAULTS, IntegrationFailure, evaluate, integrate, numeric_expression
 from kd.evaluation.reference import reference_cases, run
 
 
@@ -34,6 +34,34 @@ def analytic_rows(case):
     return [{**benchmark._base_row(case, case["dataset"], f"d({name})/dt"),
              "status": "ok", "expression": expression}
             for name, expression in zip(("x", "v"), ("v", "-x"))]
+
+
+def test_runner_preserves_declared_scoring_versions(monkeypatch, tmp_path):
+    case = ode_case()
+    assert case["metric_protocol_version"] == "4.1"
+    assert case["evaluation"]["ode_rollout"]["protocol"] == "ode-rollout-v2"
+    case.update(model="dso", model_params={})
+    problem = next(benchmark.regression_problems(oscillator(), case))
+
+    class Candidate:
+        def fit(self, *args, **kwargs):
+            self.best_expression_ = "x2"
+
+        def predict(self, X):
+            return X[:, 1]
+
+    monkeypatch.setattr(benchmark, "_new_model", lambda *args: Candidate())
+    for version, protocol, parsed in [("4.0", "ode-rollout-v1", False), ("4.1", "ode-rollout-v2", True)]:
+        case["metric_protocol_version"] = version
+        case["evaluation"]["ode_rollout"]["protocol"] = protocol
+        result = benchmark.run_regression(problem, case)
+        assert (result["structural_recovery"] is not None) == parsed
+        attempt = tmp_path / version
+        attempt.mkdir()
+        cache = benchmark._commit_system_score(attempt, {"timeout_phase": "score"}, case)
+        fields = benchmark.ode_score_fields({"instance": "a", "target": "b"}, cache)
+        assert fields["ode_rollout_protocol_version"] == protocol
+        assert fields["equation_rollout_status"] == "score_timeout"
 
 
 def test_coupled_ode_matches_independent_analytic_solution_and_whole_holdout():
@@ -79,6 +107,38 @@ def test_wrong_reference_is_rejected_and_missing_parameters_are_not_invented():
 def test_rhs_parser_rejects_executable_syntax(text):
     with pytest.raises((ValueError, SyntaxError)):
         numeric_expression(text, ["x"])
+
+
+def test_ode_function_aliases_and_explicit_legacy_rollout():
+    value = numeric_expression("ln(x1) + atan(x2) + maximum(x1,x2)", ["x", "v"])
+    assert value(np.e, 0) == pytest.approx(1 + np.e)
+    assert numeric_expression("ln,x2", ["x", "v"])(0, np.e) == pytest.approx(1)
+    assert numeric_expression("square(x) + power(v,2)", ["x", "v"])(2, 3) == 13
+    assert numeric_expression("X0+x1", ["x1", "X0"])(2, 3) == 5
+    with pytest.raises(ValueError):
+        numeric_expression("maximum(x,2,3)", ["x"])
+    case = ode_case()
+    rows = analytic_rows(case)
+    rows[0]["expression"] = "ln(exp(x2))"
+    for protocol, status in [("ode-rollout-v1", "unparsed_rhs"), ("ode-rollout-v2", "ok")]:
+        case["evaluation"]["ode_rollout"]["protocol"] = protocol
+        results = evaluate(oscillator(), rows, case)
+        assert {v["ode_rollout_protocol_version"] for v in results.values()} == {protocol}
+        assert {v["equation_rollout_status"] for v in results.values()} == {status}
+
+
+def test_complex_rhs_is_never_projected_onto_the_real_axis():
+    case = ode_case()
+    rows = analytic_rows(case)
+    rows[0]["expression"] = "v + I*x"
+    results = evaluate(oscillator(), rows, case)
+    assert {v["equation_rollout_status"] for v in results.values()} == {"invalid_rhs"}
+    assert all(v["equation_rollout_nrmse"] is None for v in results.values())
+    # A callable can return complex values even without an explicit imaginary token.
+    with pytest.raises(IntegrationFailure, match="Complex RHS"):
+        integrate([lambda x,v: np.complex128(v+1j), lambda x,v: -x],
+                  oscillator().trajectories[0], ["x", "v"], [],
+                  {**DEFAULTS, "method": "DOP853"}, float("inf"))
 
 
 def test_stiff_reference_uses_radau():

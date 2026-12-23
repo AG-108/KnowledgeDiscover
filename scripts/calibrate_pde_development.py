@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import copy
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import itertools
 import json
 import os
@@ -20,20 +19,15 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from kd.benchmark_identity import file_digest  # noqa: E402
+from kd.benchmark_store import read_json  # noqa: E402
+from scripts._calibration import digest, run_trial, write  # noqa: E402
+
+CALIBRATION_HELPER = ROOT / "scripts/_calibration.py"
 METHODS = ("pdefind", "pysindy", "weakform", "sindy", "dscv", "sga",
            "dlga", "deepmod", "spr", "eqgpt")
 FIXTURES = ("transport", "reaction", "dispersion", "nonlinear_diffusion",
             "advection_diffusion", "radial_diffusion")
-
-
-def write(path, value):
-    from kd.benchmark_execution import atomic_json
-    from run_benchmark import _json_safe
-    atomic_json(path, _json_safe(value))
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def generate(name, seed=61729, nx=128, nt=151):
@@ -172,7 +166,7 @@ def worker(job_path):
     import run_benchmark as runner
     from kd.benchmark_execution import PhaseClock
     from kd.benchmark_preparation import slice_pde_time
-    job = json.loads(job_path.read_text())
+    job = read_json(job_path)
     directory = job_path.parent
     clock = PhaseClock(directory/"phase.json", policy=job["policy"])
     result = {}
@@ -209,7 +203,7 @@ def prepare(output, models=METHODS):
     import numpy as np
     import run_benchmark as runner
     from kd.benchmark_resources import slot_for_model, slot_policy
-    from kd.benchmark_identity import METHOD_ASSETS, file_digest
+    from kd.benchmark_identity import METHOD_ASSETS
     if output.exists():
         raise ValueError("Use a new directory for a new protocol")
     method_assets = {relative:file_digest(ROOT/relative) for model in models
@@ -225,7 +219,7 @@ def prepare(output, models=METHODS):
         observed_floor=score(truth, data)
         if observed_floor["nrmse"]>.03:
             raise ValueError(f"Development generator/reference check failed: {name}: {observed_floor}")
-        fixtures[name]={"path":str(path),"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+        fixtures[name]={"path":str(path),"sha256":file_digest(path),
                         "reference_scoring_only":truth,"reference_fd7":observed_floor}
     catalog,_=runner.dataset_catalog()
     templates={c["model"]:c for c in runner.build_experiments(catalog,datasets=["burgers"],
@@ -252,25 +246,28 @@ def prepare(output, models=METHODS):
               "resource_note":"development calibration; device identity is recorded in deployment evidence; reduced memory, not old formal resource policy",
               "resources":{"cpu":slot_policy("cpu",cpus=cpus[:4],memory_limit_mb=8192),
                            "gpu":slot_policy("gpu",cpus=cpus[4:8],memory_limit_mb=14336)},
-              "script_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+              "script_sha256":file_digest(__file__),
+              "calibration_helper_sha256":file_digest(CALIBRATION_HELPER)}
     write(output/"protocol.json",protocol)
     print(json.dumps({"fixtures":len(fixtures),"models":len(templates),
                       "screen_fits":len(templates)*8*4,"confirm_fits_max":len(templates)*2*6*3}))
 
 
 def run(output, models):
-    from kd.benchmark_execution import execution_policy, supervise, case_lock
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_resources import slot_for_model
-    protocol=json.loads((output/"protocol.json").read_text())
+    protocol=read_json(output/"protocol.json")
     if set(models) != set(protocol["templates"]):
         raise ValueError("Run models must match the prepared protocol scope")
-    if hashlib.sha256(Path(__file__).read_bytes()).hexdigest()!=protocol["script_sha256"]:
+    if file_digest(__file__)!=protocol["script_sha256"]:
         raise ValueError("Calibration script changed after protocol creation")
+    if file_digest(CALIBRATION_HELPER) != protocol["calibration_helper_sha256"]:
+        raise ValueError("Calibration helper changed after protocol creation")
     for relative, expected in protocol.get("method_asset_sha256", {}).items():
-        if hashlib.sha256((ROOT/relative).read_bytes()).hexdigest()!=expected:
+        if file_digest(ROOT / relative)!=expected:
             raise ValueError(f"Method asset changed: {relative}")
     for fixture in protocol["fixtures"].values():
-        if hashlib.sha256(Path(fixture["path"]).read_bytes()).hexdigest()!=fixture["sha256"]:
+        if file_digest(fixture["path"])!=fixture["sha256"]:
             raise ValueError("Development asset changed")
 
     def trial(model,index,fixture,seed,stage):
@@ -285,29 +282,9 @@ def run(output, models):
              "reference_scoring_only":protocol["fixtures"][fixture]["reference_scoring_only"],
              "policy":execution_policy(protocol[stage]["seconds"],setup_timeout=120,score_timeout=90,
                         resource_policy=protocol["resources"][slot])}
-        directory=output/"trials"/digest(job)
-        directory.mkdir(parents=True,exist_ok=True)
-        terminal=directory/"result.json"
-        with case_lock(directory):
-            if terminal.exists(): return json.loads(terminal.read_text())
-            if (directory/"worker.json").exists():
-                raise RuntimeError(f"Interrupted worker requires explicit recovery: {directory}")
-            write(directory/"job.json",job)
-            outcome=supervise([sys.executable,str(Path(__file__).resolve()),"--worker",str(directory/"job.json")],
-                    cwd=directory,log_path=directory/"run.log",phase_path=directory/"phase.json",
-                    policy=job["policy"],device=case["device"],model=model)
-            if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-                result={"status":"resource_limit" if outcome["resource_limit"] else
-                        "timeout" if outcome["timeout_phase"] else "error"}
-            elif (directory/"worker_result.json").exists():
-                result=json.loads((directory/"worker_result.json").read_text())
-            else: result={"status":"error","error":"Missing worker result"}
-            result.update(model=model,config_index=index,fixture=fixture,seed=seed,stage=stage,
-                          supervision=outcome,trial_id=directory.name)
-            write(terminal,result)
-            print(f"{model} {stage} c{index} {fixture} s{seed}: {result['status']} "
-                  f"{result.get('selection',{}).get('nrmse')}",flush=True)
-            return result
+        fields = dict(model=model, config_index=index, fixture=fixture, seed=seed, stage=stage)
+        return run_trial(output / "trials" / digest(job, length=16), __file__, job,
+                         case["device"], fields)
 
     def ranking(rows):
         ranks=[]

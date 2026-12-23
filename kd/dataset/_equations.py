@@ -135,8 +135,11 @@ class SteadyPDEDataset:
         return self.values.shape
 
 
-def equation_spec(dataset, target):
+def equation_spec(dataset, target, *, spatial_order=2):
     """JSON-safe observation and equation contract, without scoring truth."""
+    if (not isinstance(spatial_order, int) or isinstance(spatial_order, bool)
+            or not 0 <= spatial_order <= 4):
+        raise ValueError("Equation derivative spatial_order must be an integer from 0 to 4")
     metadata = deepcopy(getattr(dataset, "protocol_metadata", {}))
     steady = isinstance(dataset, SteadyPDEDataset)
     fields = state_fields(dataset)
@@ -146,8 +149,8 @@ def equation_spec(dataset, target):
         "derivative_ast": [
             Derivative(field, tuple(orders)).to_dict()
             for field in fields
-            for orders in itertools.product(range(3), repeat=len(spatial))
-            if 0 < sum(orders) <= 2
+            for orders in itertools.product(range(spatial_order + 1), repeat=len(spatial))
+            if 0 < sum(orders) <= spatial_order
         ]
         + [
             Derivative(field, (0,) * len(spatial), order).to_dict()
@@ -160,8 +163,7 @@ def equation_spec(dataset, target):
             for field in fields if field != "p"
             for axis in range(len(spatial)) if target.time_order > 0
         ],
-        "temporal_order_status": metadata.get("temporal_order_status",
-            "source_unverified" if dataset.equation_name == "tlc_wave_darcy" else "declared"),
+        "temporal_order_status": metadata.get("temporal_order_status", "declared"),
         "target": target.to_dict(),
         "spatial_axes": spatial,
         "coordinate_units": metadata.get("coordinate_units", "unknown"),

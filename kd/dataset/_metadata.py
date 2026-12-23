@@ -141,20 +141,15 @@ def dataset_metadata(name, task, *, family=None):
                         f"data/solid/data_rubber/{split}/*.xlsx"
                         for split in (("train", "test") if name == "rubber_train" else ("test",))
                     ])
-    elif name.startswith("tlc_"):
-        from ._catalog import _TLC_TIME_SERIES_FILES
+    elif name.startswith("chromatography_"):
+        from ._chromatography import RF_NAME, source_files
 
-        regular = {"tlc_burgers1d", "tlc_heat_longtime", "tlc_heat_multiscale_lesspoints"}
-        card.update(source_paths=["data/tlc/" + _TLC_TIME_SERIES_FILES[name]],
-                    physical_family="TLC_" + name.split("_")[1], benchmark_role="physical_extension")
-        if name != "tlc_burgers1d":
-            card.update(integration_status="equation_adapter_available_or_source_blocked", requirements=[
-                "multidimensional_or_coupled_equations",
-                "anisotropic_grid_adapter" if name in regular else "scatter_derivative_adapter"])
-        if name == "tlc_ns_long":
-            card["target_definition"] = "coupled u,v momentum and pressure/continuity constraints"
-        elif name == "tlc_wave_darcy":
-            card["target_definition"] = "wave PDE; temporal order and coefficients require source verification"
+        card.update(
+            source_paths=["data/chromatography/" + filename for filename in source_files(name)],
+            physical_family="chromatography", benchmark_role="physical_extension",
+            instance_policy="fixed_measured_observations", split_protocol="held_out_physical_condition",
+            target_definition="measured Rf" if name == RF_NAME else "measured elution start/end volume in ml",
+        )
     elif name == "wdwake":
         card.update(physical_family="wake", target_definition="coupled two_velocity_field_PDE",
                     source_paths=["data/wdwake/TI8_U.npy", "data/wdwake/TI8_V.npy"],
@@ -196,10 +191,6 @@ def dataset_metadata(name, task, *, family=None):
             "u_"+"t"*spec["order"]+"=F(observed fields,spatial derivatives,coordinates)")
         if spec.get("coefficient_dependencies"):
             card["requirements"] = ["configured_variable_coefficient_basis; no reference-derived features"]
-    elif name.startswith("tlc_") and name not in advanced:
-        regular = {"tlc_burgers1d", "tlc_heat_longtime", "tlc_heat_multiscale_lesspoints"}
-        card.update(integration_status="observed_residual_available" if name in regular else "source_blocked",
-                    requirements=["boundary_and_units"] if name in regular else ["geometry_and_interface_evidence"])
     from ._provenance import source_evidence
 
     card["source_evidence"] = source_evidence(name)
@@ -216,8 +207,6 @@ def dataset_metadata(name, task, *, family=None):
 
 def pending_datasets():
     """Non-executable local candidates and known aliases, not scheduler entries."""
-    from ._catalog import TLC_UNSUPPORTED_STEADY_STATE
-
     rows = []
 
     def add(name, physical, paths, reason, *, family=None, role="extension_candidate", aliases=None):
@@ -230,9 +219,6 @@ def pending_datasets():
                      "instance_policy": "requires_definition", "split_protocol": "requires_definition",
                      "target_definition": reason})
 
-    for path in TLC_UNSUPPORTED_STEADY_STATE:
-        add("tlc_steady_" + path.split("/")[-1][:-4], "steady_pde", ["data/tlc/" + path],
-            "steady residual, source/boundary and geometry split", family="TLC_steady")
     prefix = "data/green/"
     for family in ("advection", "helmholtz", "negative_helmholtz", "laplace", "periodic_helmholtz", "jump_green"):
         folder = "data2/" if family == "jump_green" else ""

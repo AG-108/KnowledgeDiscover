@@ -16,12 +16,14 @@ import torch
 
 
 def calculate_terms(word: str, net: torch.nn.Module, database: torch.Tensor,
-                    variables: List[str]) -> np.ndarray:
+                    variables: List[str], *, as_tensor: bool = False):
     """
     Evaluate a single vocabulary term (e.g. "uxxx", "sin(u)", "x") on
     `database` (an (N, len(variables)) tensor with requires_grad=True),
     using `net` as the surrogate u(variables...) and `torch.autograd.grad`
-    for spatial/temporal derivatives. Returns a flat numpy array.
+    for spatial/temporal derivatives. By default returns a numpy array.
+    ``as_tensor=True`` retains the derivative graph for PINN refinement,
+    using exactly the same vocabulary semantics as the discovery stage.
     """
     x_index = variables.index("x") if "x" in variables else None
     t_index = variables.index("t") if "t" in variables else None
@@ -39,7 +41,7 @@ def calculate_terms(word: str, net: torch.nn.Module, database: torch.Tensor,
     hz = h_grad[:, z_index].reshape(-1, 1) if z_index is not None else None
 
     def np_(t):
-        return t.cpu().data.numpy()
+        return t if as_tensor else t.detach().cpu().numpy()
 
     if word == "u":
         return np_(u)

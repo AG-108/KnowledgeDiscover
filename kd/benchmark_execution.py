@@ -261,7 +261,7 @@ def supervise(command, *, cwd, log_path, phase_path, policy, device="cpu", model
         try:
             # Windows affinity is set before Python reaches model imports. Linux
             # taskset applies it before exec, and descendants inherit it.
-            if resources and os.name == "nt":
+            if resources and resources["cpu_affinity"] is not None and os.name == "nt":
                 import psutil
                 psutil.Process(process.pid).cpu_affinity(resources["cpu_affinity"])
             monitor = ProcessTreeMonitor(process.pid,

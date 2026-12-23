@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import itertools
-import json
 import math
 import os
 from pathlib import Path
@@ -19,17 +17,27 @@ import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.calibrate_ode_sindy_development import (
-    DATA_SEEDS, SYSTEMS, digest, evaluate_development_problem, evaluate_job,
-    rank_candidates as rank_ode, write,
+from kd.benchmark_identity import file_digest  # noqa: E402
+from kd.benchmark_store import read_json  # noqa: E402
+from scripts._calibration import digest, run_trial, write  # noqa: E402
+from scripts.calibrate_ode_sindy_development import (  # noqa: E402
+    DATA_SEEDS, SYSTEMS, evaluate_development_problem, evaluate_job,
+    rank_candidates as rank_ode,
 )
-from scripts.calibrate_sr_development import FORMULAS, GRAMMAR, generated_problem, rank_candidates as rank_sr
+from scripts.calibrate_sr_development import (  # noqa: E402
+    FORMULAS, GRAMMAR, generated_problem as generated_problem, load_sr_problem,
+    rank_candidates as rank_sr, save_sr_fixtures,
+)
 
 METHODS = ('dso', 'physo', 'symbolicgpt')
+EXTENDED_METHODS = ('dscv', 'e2e', 'llmsr')
 VARIANTS = {
     'dso': 'Repository PyTorch port, not the original TensorFlow 1 implementation; numerical fidelity not established.',
     'physo': 'Dimensionless variables, targets and constants; CPU expression evaluation in a reserved GPU slot. Control has no free constants; grid explicitly adds 1 or 3. Grid permits length-1 expressions.',
     'symbolicgpt': 'Repository adaptation: fresh synthetic-corpus pretraining per fit, charged to fit budget; no external pretrained checkpoint or within-case reuse. Conditioning cap does not reduce constant-fit/scoring samples.',
+    'dscv': 'DISCOVER regression bridge with frozen training coefficients and SR-only grammar constraints; CPU controller, not the PDE/SPR protocol.',
+    'e2e': 'Official external checkpoint, native decoder vocabulary (not constrained to shared GRAMMAR); training overlap unknown. Checkpoint loading charged to fit, pretraining unavailable.',
+    'llmsr': 'Fixed local Llama-3.1-8B-Instruct; native validated Python/numpy program grammar (not constrained to shared GRAMMAR). Service and evaluators share the same four physical cores/GPU; pretraining overlap unknown.',
 }
 
 
@@ -62,6 +70,19 @@ def candidate_settings(model):
                      num_candidates=200, candidate_batch_size=32,
                      cache_dataset_tensors=True, dataloader_workers=0)
                 for corpus, points, fraction in itertools.product((300, 1000), (128, 256), (.4, .6))]
+    elif model == 'dscv':
+        grid = [dict(n_iterations=200000, n_samples_per_batch=batch,
+                     config_out={'controller': {'max_length': length, 'summary': False},
+                                 'prior': {'length': {'min_': 1, 'max_': length, 'on': True}},
+                                 'training': {'epsilon': risk, 'save_summary': False}})
+                for batch, length, risk in itertools.product((64, 128), (16, 24), (.05, .1))]
+    elif model == 'e2e':
+        grid = [dict(max_input_points=points, n_trees_to_refine=trees,
+                     stop_refinement_after=1, rescale=rescale)
+                for points, trees, rescale in itertools.product((100, 200), (10, 100), (False, True))]
+    elif model == 'llmsr':
+        grid = [dict(samples_per_prompt=samples, temperature=temp, num_islands=islands)
+                for samples, temp, islands in itertools.product((1, 4), (.5, .8), (5, 10))]
     else:
         raise ValueError(model)
     indices = sorted(random.Random(61729).sample(range(len(grid)), 7))
@@ -74,8 +95,12 @@ def bind_case(template, candidate, seed):
     case['seed'] = seed
     case['model_params'].update(copy.deepcopy(candidate['parameters']))
     # PhySO accepts no seed keyword; the worker seeds numpy/python/torch.
-    if case['model'] in ('dso', 'symbolicgpt'):
+    if case['model'] in ('dso', 'symbolicgpt', 'dscv', 'e2e'):
         case['model_params']['seed'] = seed
+    if case['model'] == 'llmsr':
+        case['model_params']['random_state'] = seed
+    if case['model'] == 'dscv' and candidate['parameters']:
+        case['run_params']['dscv_epochs'] = case['model_params']['n_iterations']
     return case
 
 
@@ -89,18 +114,25 @@ def rank(rows, protocol, model, stage):
                  mean_selection_loss=r['loss']) for r in ranked]
 
 
-def prepare(output, task, models):
-    import numpy as np
+def prepare(output, task, models, runtime=None):
     import run_benchmark as runner
     from kd.benchmark_identity import environment_fingerprint, source_fingerprint
-    from kd.benchmark_resources import slot_policy
+    from kd.benchmark_resources import slot_policy, validate_policy
 
     if output.exists():
         raise FileExistsError(output)
-    if task not in ('sr', 'ode') or not models or len(set(models)) != len(models) or set(models) - set(METHODS):
+    if task not in ('sr', 'ode') or not models or len(set(models)) != len(models) or set(models) - set(METHODS + EXTENDED_METHODS):
         raise ValueError('Choose one task and distinct supported methods')
+    extended = bool(set(models) & set(EXTENDED_METHODS))
+    if extended and (len(models) != 1 or not runtime):
+        raise ValueError('Extended selection requires one method and explicit runtime bindings')
+    runtime = copy.deepcopy(runtime or {})
     cpus = sorted(os.sched_getaffinity(0))[:4]
     resource = slot_policy('gpu', cpus=cpus, memory_limit_mb=8192)
+    if extended:
+        resource = validate_policy(runtime['resources'])
+        if not runtime.get('asset_files') or not runtime.get('resource_note'):
+            raise ValueError('Extended selection requires hashed assets and actual resource provenance')
     catalog, _ = runner.dataset_catalog()
     templates = {case['model']: case for case in runner.build_experiments(
         catalog, tasks=[task], models=models,
@@ -109,26 +141,31 @@ def prepare(output, task, models):
         raise ValueError('Missing task templates')
     for model, case in templates.items():
         case.update(dataset=f'generated_{task}_development', ground_truth=None, evaluation={}, device='cuda:0')
-        case['model_params'].update(use_dataset_function_set=True, search_space_policy='declared')
+        if model not in ('e2e', 'llmsr'):
+            case['model_params'].update(use_dataset_function_set=True, search_space_policy='declared')
         case['run_params'].update(test_size=.25, max_train_samples=None)
         case['task_grammar'] = list(GRAMMAR)
         if model == 'physo':
             case['model_params'].update(execution_device='cpu', parallel_mode=False)
-        else:
+        elif model in ('dso', 'symbolicgpt', 'e2e'):
             case['model_params']['device'] = 'cuda:0'
         if model == 'symbolicgpt':
             case['model_params'].update(reuse_pretraining_within_case=False, allow_constants=True)
+        if extended:
+            case['device'] = 'cuda:0' if model in ('e2e', 'llmsr') else 'cpu'
+            case['model_params'].update(runtime.get('model_params', {}))
+            if model == 'dscv':
+                case['model_params']['out_path'] = None
     output.mkdir(parents=True)
     assets = {}
+    for name, path in runtime.get('asset_files', {}).items():
+        path = Path(path).resolve()
+        assets['runtime:' + name] = {'path': str(path), 'sha256': file_digest(path)}
     if task == 'sr':
-        for name, seed in itertools.product(FORMULAS, range(3)):
-            problem = generated_problem(name, 71821 + seed)
-            path = output / f'{name}_{seed}.npz'
-            np.savez_compressed(path, **{key: problem[key] for key in ('X_train', 'X_test', 'y_train', 'y_test')})
-            assets[f'{name}:{seed}'] = {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+        assets.update(save_sr_fixtures(output))
     fixtures = list(FORMULAS) if task == 'sr' else list(SYSTEMS)
     protocol = dict(
-        version='neural-development-v1', task=task, models=models, formal_run_ready=False,
+        version='extended-native-development-v1' if extended else 'neural-development-v1', task=task, models=models, formal_run_ready=False,
         templates=templates, candidates={m: candidate_settings(m) for m in models},
         method_variants={m: VARIANTS[m] for m in models}, grammar=list(GRAMMAR), assets=assets,
         data_seed_base=71821 if task == 'sr' else DATA_SEEDS[0],
@@ -143,18 +180,11 @@ def prepare(output, task, models):
         confirm=dict(fixtures=fixtures, seeds=[0, 1, 2], seconds=300, top_k=2),
         resources=resource, source_fingerprint=source_fingerprint(ROOT),
         environment_fingerprint=environment_fingerprint(),
-        script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+        script_sha256=file_digest(__file__))
+    if extended:
+        protocol.update(runtime=runtime, grammar_scope='GRAMMAR applies to DISCOVER; E2E and LLM-SR retain native vocabularies. This is a separate development protocol, not shared-grammar formal qualification.',
+                        metric_note='Current source uses coefficient metric v2; do not combine with historical neural v1 results.')
     write(output / 'protocol.json', protocol)
-
-
-def load_sr_problem(job):
-    import numpy as np
-    with np.load(job['fixture_path']) as data:
-        problem = {key: data[key].copy() for key in ('X_train', 'X_test', 'y_train', 'y_test')}
-    problem.update(variable_names=['x1', 'x2'], target='y', ground_truth=FORMULAS[job['fixture']],
-                   split='independent_generated_development_samples',
-                   metadata={'benchmark_function_set': list(GRAMMAR), 'data_seed': job['data_seed']})
-    return problem
 
 
 def worker(job_path):
@@ -162,12 +192,12 @@ def worker(job_path):
     import torch
     from kd.benchmark_execution import PhaseClock
 
-    job = json.loads(job_path.read_text(encoding='utf-8'))
+    job = read_json(job_path)
     clock = PhaseClock(job_path.parent / 'phase.json', started=float(os.environ['KD_BENCHMARK_STARTED']), policy=job['policy'])
     np.random.seed(job['fit_seed'])
     random.seed(job['fit_seed'])
     torch.manual_seed(job['fit_seed'])
-    torch.set_num_threads(4)
+    torch.set_num_threads(1 if job['model'] == 'llmsr' else 4)
     try:
         with clock:
             if job['task'] == 'ode':
@@ -186,19 +216,19 @@ def worker(job_path):
 
 def load_protocol(output):
     from kd.benchmark_identity import source_fingerprint
-    protocol = json.loads((output / 'protocol.json').read_text(encoding='utf-8'))
-    if protocol['script_sha256'] != hashlib.sha256(Path(__file__).read_bytes()).hexdigest():
+    protocol = read_json(output / 'protocol.json')
+    if protocol['script_sha256'] != file_digest(__file__):
         raise ValueError('Script changed after preparation')
     if protocol['source_fingerprint']['sha256'] != source_fingerprint(ROOT)['sha256']:
         raise ValueError('Source changed after preparation')
     for asset in protocol['assets'].values():
-        if hashlib.sha256(Path(asset['path']).read_bytes()).hexdigest() != asset['sha256']:
+        if file_digest(asset['path']) != asset['sha256']:
             raise ValueError('Development fixture changed')
     return protocol
 
 
 def trial(output, protocol, model, stage, index, fixture, seed):
-    from kd.benchmark_execution import case_lock, execution_policy, supervise
+    from kd.benchmark_execution import execution_policy
     case = bind_case(protocol['templates'][model], protocol['candidates'][model][index], seed)
     job = dict(task=protocol['task'], model=model, stage=stage, candidate_index=index,
                fixture=fixture, system=fixture, fit_seed=seed, data_seed=protocol['data_seed_base']+seed, case=case,
@@ -206,30 +236,10 @@ def trial(output, protocol, model, stage, index, fixture, seed):
                                        resource_policy=protocol['resources']))
     if protocol['task'] == 'sr':
         job['fixture_path'] = protocol['assets'][f'{fixture}:{seed}']['path']
-    directory = output / ('probes' if stage == 'probe' else 'trials') / digest(job)
-    directory.mkdir(parents=True, exist_ok=True)
-    with case_lock(directory):
-        terminal = directory / 'result.json'
-        if terminal.exists():
-            return json.loads(terminal.read_text(encoding='utf-8'))
-        if (directory / 'worker.json').exists():
-            raise RuntimeError(f'Interrupted worker needs explicit audit: {directory}')
-        write(directory / 'job.json', job)
-        outcome = supervise([sys.executable, str(Path(__file__).resolve()), '--worker', str(directory / 'job.json')],
-                            cwd=directory, log_path=directory / 'run.log', phase_path=directory / 'phase.json',
-                            policy=job['policy'], device='cuda:0', model=model)
-        if outcome['resource_limit'] or outcome['timeout_phase'] or outcome['returncode']:
-            result = dict(status='resource_limit' if outcome['resource_limit'] else 'timeout' if outcome['timeout_phase'] else 'error')
-        elif (directory / 'worker_result.json').exists():
-            result = json.loads((directory / 'worker_result.json').read_text(encoding='utf-8'))
-        else:
-            result = dict(status='error', error='Missing worker output')
-        result.update(model=model, stage=stage, candidate_index=index, config_index=index,
-                      fixture=fixture, system=fixture, data_seed=job['data_seed'], fit_seed=seed,
-                      trial_id=directory.name, supervision=outcome)
-        write(terminal, result)
-        print(f'{model} {stage} c{index} {fixture} s{seed}: {result["status"]}', flush=True)
-        return result
+    directory = output / ("probes" if stage == "probe" else "trials") / digest(job)
+    fields = dict(model=model, stage=stage, candidate_index=index, config_index=index,
+                  fixture=fixture, system=fixture, data_seed=job["data_seed"], fit_seed=seed)
+    return run_trial(directory, __file__, job, "cuda:0", fields, missing="Missing worker output")
 
 
 def probe(output):
@@ -252,7 +262,7 @@ def tuple_key(row):
 
 def run(output):
     protocol = load_protocol(output)
-    checks = json.loads((output / 'probe_summary.json').read_text())['checks']
+    checks = read_json(output / 'probe_summary.json')['checks']
     if set(checks) != set(protocol['models']) or not all(c['passed'] for c in checks.values()):
         raise ValueError('All models need passing deployment probes')
     expected = set()
@@ -279,7 +289,7 @@ def run(output):
                     parameters=effective['model_params'], device=effective['device'], resources=protocol['resources'],
                     method_variant=protocol['method_variants'][model], screen_ranking=screen_ranking, confirm_ranking=ranking))
     directories = [p for p in (output / 'trials').iterdir() if (p / 'job.json').exists()]
-    rows = [json.loads((p / 'result.json').read_text()) for p in directories if (p / 'result.json').exists()]
+    rows = [read_json(p / 'result.json') for p in directories if (p / 'result.json').exists()]
     keys = [tuple_key(row) for row in rows]
     audit = dict(expected_jobs=len(expected), actual_jobs=len(keys), duplicates=len(keys)-len(set(keys)),
                  missing_tuples=sorted(expected-set(keys)), extra_tuples=sorted(set(keys)-expected),
@@ -295,7 +305,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--task', choices=('sr', 'ode'))
-    parser.add_argument('--models', choices=METHODS, nargs='+', default=list(METHODS))
+    parser.add_argument('--models', choices=METHODS + EXTENDED_METHODS, nargs='+', default=list(METHODS))
+    parser.add_argument('--runtime-config', type=Path, help='Explicit assets/resources for a new extended method batch')
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--probe', action='store_true')
     parser.add_argument('--worker', type=Path)
@@ -305,7 +316,8 @@ if __name__ == '__main__':
     elif args.output_dir is None:
         parser.error('--output-dir required')
     elif args.prepare:
-        prepare(args.output_dir.resolve(), args.task, args.models)
+        prepare(args.output_dir.resolve(), args.task, args.models,
+                read_json(args.runtime_config) if args.runtime_config else None)
     elif args.probe:
         probe(args.output_dir.resolve())
     else:

@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import hashlib
 import inspect
 import json
 import pickle
@@ -14,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import run_benchmark as benchmark  # noqa: E402
+from kd.benchmark_identity import file_digest  # noqa: E402
 from kd.dataset._domain import constitutive_instance_specs  # noqa: E402
 from kd.dataset._metadata import DATASET_PROTOCOL_VERSION, pending_datasets  # noqa: E402
 
@@ -59,11 +59,7 @@ def coverage_inventory(*, expand_instances=False, sha256=False):
             for path in paths:
                 item = {"path": path.relative_to(data_root).as_posix(), "bytes": path.stat().st_size}
                 if sha256:
-                    digest = hashlib.sha256()
-                    with path.open("rb") as stream:
-                        for block in iter(lambda: stream.read(1024 * 1024), b""):
-                            digest.update(block)
-                    item["sha256"] = digest.hexdigest()
+                    item["sha256"] = file_digest(path)
                 sources.append(item)
         row.update(source_files=sources, missing_patterns=missing_patterns,
                    available=bool(sources) and not missing_patterns,

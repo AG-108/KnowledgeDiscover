@@ -1,7 +1,10 @@
 """CPU-capable, opt-in PyTorch backend for the Xu et al. PDE PIC.
 
-The supported PDE grammar is deliberately small: scalar ``u_t`` equations whose
-RHS is a list drawn from ``1, u, u_x, u_xx, u*u_x, u*u_xx, u^2, u^3``.
+Supported PDE grammar: scalar ``u_t`` equations whose RHS is a linear
+combination of monomials in ``u, u_x, u_xx, u_xxx`` and the spatial coordinate
+``x`` with non-negative integer powers (total degree <= ``MAX_MONOMIAL_DEGREE``).
+Term names are canonical, e.g. ``1``, ``u``, ``u*u_x``, ``u^2*u_x``, ``u_x*x``.
+The historical ten-term set ``SUPPORTED_TERMS`` keeps its names and ordering.
 Spatial/time coordinates are one-dimensional and derivatives are obtained by
 automatic differentiation of a common observation ANN.
 """
@@ -30,6 +33,50 @@ from .physics_informed import (
 SUPPORTED_TERMS = (
     "1", "u", "u_x", "u_xx", "u_xxx", "u*u_x", "u*u_xx", "u*u_xxx", "u^2", "u^3"
 )
+MONOMIAL_FACTORS = ("u", "u_x", "u_xx", "u_xxx", "x")
+MAX_MONOMIAL_DEGREE = 6
+
+
+def monomial_term_name(powers):
+    """Canonical name of a monomial given ``{factor: power}`` (powers >= 0)."""
+    unknown = set(powers) - set(MONOMIAL_FACTORS)
+    if unknown:
+        raise PICError("unsupported PIC monomial factor(s): " + ", ".join(sorted(unknown)))
+    parts = []
+    for factor in MONOMIAL_FACTORS:
+        power = int(powers.get(factor, 0))
+        if power < 0 or power != powers.get(factor, 0):
+            raise PICError("PIC monomial powers must be non-negative integers")
+        if power:
+            parts.append(factor if power == 1 else f"{factor}^{power}")
+    if sum(int(v) for v in powers.values()) > MAX_MONOMIAL_DEGREE:
+        raise PICError(f"PIC monomial degree exceeds {MAX_MONOMIAL_DEGREE}")
+    return "*".join(parts) if parts else "1"
+
+
+def parse_monomial_term(name):
+    """Inverse of ``monomial_term_name``; rejects non-canonical spellings."""
+    if not isinstance(name, str) or not name:
+        raise PICError("PIC term name must be a non-empty string")
+    if name == "1":
+        return {}
+    powers = {}
+    for part in name.split("*"):
+        factor, _, power = part.partition("^")
+        if factor not in MONOMIAL_FACTORS or factor in powers:
+            raise PICError(f"unsupported scalar 1D PDE term: {name}")
+        if power and (not power.isdigit() or int(power) < 2):
+            raise PICError(f"unsupported scalar 1D PDE term: {name}")
+        powers[factor] = int(power) if power else 1
+    if monomial_term_name(powers) != name:
+        raise PICError(f"non-canonical PIC term name: {name}")
+    return powers
+
+
+def ordered_terms(names):
+    """Historical ten terms first (original order), then other monomials by name."""
+    legacy = [t for t in SUPPORTED_TERMS if t in names]
+    return tuple(legacy + sorted(set(names) - set(SUPPORTED_TERMS)))
 
 
 @dataclass(frozen=True)
@@ -206,22 +253,22 @@ def _derivatives(model, coordinates, *, create_graph):
     return u, ut, ux, uxx, uxxx
 
 
-def _library(terms, u, ux, uxx, uxxx=None):
+def _library(terms, u, ux, uxx, uxxx=None, x=None):
     torch = _torch()
-    bad = sorted(set(terms) - set(SUPPORTED_TERMS))
-    if bad:
-        raise PICError("unsupported scalar 1D PDE term(s): " + ", ".join(bad))
-    if uxxx is None and any("u_xxx" in term for term in terms):
-        raise PICError("u_xxx was requested but no third derivative was supplied")
-    columns = {
-        "1": torch.ones_like(u), "u": u, "u_x": ux, "u_xx": uxx,
-        "u_xxx": uxxx,
-        "u*u_x": u * ux, "u*u_xx": u * uxx, "u*u_xxx": None if uxxx is None else u * uxxx,
-        "u^2": u.square(), "u^3": u.pow(3),
-    }
     if not terms:
         raise PICError("candidate must contain at least one RHS term")
-    return torch.cat([columns[t] for t in terms], dim=1)
+    factors = {"u": u, "u_x": ux, "u_xx": uxx, "u_xxx": uxxx, "x": x}
+    columns = []
+    for term in terms:
+        powers = parse_monomial_term(term)
+        column = torch.ones_like(u)
+        for factor, power in powers.items():
+            value = factors[factor]
+            if value is None:
+                raise PICError(f"{factor} was requested but was not supplied")
+            column = column * value.pow(power)
+        columns.append(column)
+    return torch.cat(columns, dim=1)
 
 
 def _reference_identity(train_xy, train_u, idx, config):
@@ -397,7 +444,7 @@ def _reference_rhs(prepared, terms):
         model.load_state_dict(prepared.model_state)
         z = torch.as_tensor(prepared.evaluation_coordinates, dtype=_dtype(torch, prepared.config.dtype))
         u, _, ux, uxx, uxxx = _derivatives(model, z, create_graph=False)
-        return _library(tuple(terms), u, ux, uxx, uxxx).detach().numpy()
+        return _library(tuple(terms), u, ux, uxx, uxxx, z[:, 0:1]).detach().numpy()
 
 
 class _CandidateTrainer:
@@ -425,7 +472,7 @@ class _CandidateTrainer:
             for epoch in range(epochs):
                 opt.zero_grad()
                 u, ut, ux, uxx, uxxx = _derivatives(model, collocation, create_graph=True)
-                lib = _library(self.terms, u, ux, uxx, uxxx)
+                lib = _library(self.terms, u, ux, uxx, uxxx, collocation[:, 0:1])
                 coefficient = fit_tls_coefficients(ut.detach().numpy(), lib.detach().numpy())
                 coef_t = torch.as_tensor(coefficient.reshape(-1, 1), dtype=dtype)
                 data_loss = (model(obs_x) - obs_u).square().mean()

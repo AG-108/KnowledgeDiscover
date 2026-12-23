@@ -91,7 +91,8 @@ def fit_scheduled(adapter, X, y):
     X, y = np.asarray(X, dtype=array_dtype), np.asarray(y, dtype=array_dtype).reshape(-1, 1)
     torch.manual_seed(adapter.seed)
     rng = np.random.default_rng(adapter.seed)
-    names = library_names(adapter.library_kind, adapter.coordinate_terms, X[:, 1])
+    names = library_names(adapter.library_kind, adapter.coordinate_terms, X[:, 1],
+                          getattr(adapter, "exclude_terms", ()))
     network = PhysicalNetwork(X, y, adapter.hidden_layers, adapter.activation).to(adapter.device, dtype=dtype)
     model = DeepMoD(network, ExplicitLibrary(names), SparseEstimator(adapter.threshold), NormalizedConstraint())
     model.to(adapter.device, dtype=dtype)

@@ -160,7 +160,8 @@ def test_regression_metrics_and_exact_symbolic_recovery():
     recovered = benchmark.expression_metrics("add(mul(X0, X0), sub(X0, X0))", "x1**2", ["x1"])
     assert recovered["exact_recovery"] == 1
     assert recovered["structural_recovery"] == 1
-    assert recovered["algebraic_exact_recovery"] == 1
+    assert recovered["algebraic_exact_recovery"] is None
+    assert recovered["approximate_equivalence"] == 1
     assert recovered["coefficient_error"] == 0
     assert recovered["recovery_evaluator_status"] == "evaluated"
     assert recovered["expression_complexity"] == 7
@@ -177,7 +178,7 @@ def test_sr_recovery_separates_structure_from_coefficients():
     )
     assert close["exact_recovery"] == 1
     assert close["structural_recovery"] == 1
-    assert close["algebraic_exact_recovery"] == 0
+    assert close["algebraic_exact_recovery"] is None
     assert close["coefficient_error"] < 1e-5
 
     approximate_constant = benchmark.expression_metrics(
@@ -186,7 +187,8 @@ def test_sr_recovery_separates_structure_from_coefficients():
         ["x1"],
     )
     assert approximate_constant["exact_recovery"] == 1
-    assert approximate_constant["algebraic_exact_recovery"] == 0
+    assert approximate_constant["algebraic_exact_recovery"] is None
+    assert approximate_constant["approximate_equivalence"] == 1
     assert approximate_constant["coefficient_error"] < 1e-7
 
     wrong = benchmark.expression_metrics("2*x1**3", "3*x1**2", ["x1"])
@@ -913,6 +915,7 @@ def test_aggregate_reports_method_rates_runtime_memory_and_recovery():
             **benchmark._base_row(case),
             "status": "ok",
             "runtime": 2.0,
+            "fit_seconds": 2.0,
             "peak_memory_mb": 100.0,
             "exact_recovery": 1,
             "exact_symbolic_recovery": 1,
@@ -921,6 +924,7 @@ def test_aggregate_reports_method_rates_runtime_memory_and_recovery():
             **benchmark._base_row(case),
             "status": "timeout",
             "runtime": 4.0,
+            "fit_seconds": 4.0,
             "peak_memory_mb": 120.0,
             "exact_recovery": 0,
             "exact_symbolic_recovery": 0,
@@ -1003,7 +1007,7 @@ def test_aggregate_does_not_pool_protocol_versions():
     legacy = {**current, "metric_protocol_version": None, "exact_recovery": 0}
     groups = [item for item in benchmark.aggregate_results([current, legacy])
               if item["task"] == "sr" and item["model"] == "gplearn"]
-    assert {item["metric_protocol_version"] for item in groups} == {"2.1", "legacy/unknown"}
+    assert {item["metric_protocol_version"] for item in groups} == {benchmark.METRIC_PROTOCOL_VERSION, "legacy/unknown"}
 
 
 def test_coefficient_recovery_has_declared_tolerances():

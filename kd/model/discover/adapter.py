@@ -19,6 +19,7 @@ class DSCVRegularAdapter:
     sym_true: Optional[str] = None
     n_input_dim: Optional[int] = None
     enforce_uniform_dt: bool = True
+    derivatives: Any = None
     _data: Dict[str, Any] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -59,9 +60,16 @@ class DSCVRegularAdapter:
             raise ValueError("Time grids must be evenly spaced for finite-difference evaluation")
         delta_t = float(dt[0])
 
-        ut = np.zeros_like(u)
-        for idx in range(u.shape[0]):
-            ut[idx, :] = FiniteDiff(u[idx, :], delta_t)
+        supplied = None
+        if self.derivatives is None:
+            ut = np.zeros_like(u)
+            for idx in range(u.shape[0]):
+                ut[idx, :] = FiniteDiff(u[idx, :], delta_t)
+        else:
+            if len(x) == len(t):
+                raise ValueError("Reference DISCOVER requires an unambiguous spatial/time orientation")
+            supplied = self.derivatives.for_grid(x, t)
+            ut = supplied["u_t"]
 
         x_column = x.reshape(-1, 1)
 
@@ -82,6 +90,8 @@ class DSCVRegularAdapter:
             "X": [x_column],
             "n_input_dim": self.n_input_dim or 1,
         }
+        if supplied is not None:
+            data["reference_derivatives"] = {key: value for key, value in supplied.items() if key != "u_t"}
         if sym_true is not None:
             data["sym_true"] = sym_true
 

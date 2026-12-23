@@ -132,6 +132,7 @@ class WSINDyPDEModel:
         max_iter=20,
         threshold=None,
         coordinate_terms=False,
+        exclude_terms=None,
     ):
         self.terms = None if terms is None else [tuple(term) for term in terms]
         self.polynomial_degree = polynomial_degree
@@ -152,6 +153,7 @@ class WSINDyPDEModel:
         self.max_iter = max_iter
         self.threshold = threshold
         self.coordinate_terms = coordinate_terms
+        self.exclude_terms = None if exclude_terms is None else [tuple(term) for term in exclude_terms]
         self._validate_configuration()
 
     def _validate_configuration(self):
@@ -228,6 +230,13 @@ class WSINDyPDEModel:
             if power == 0 and derivative != 0:
                 raise ValueError("spatial derivatives of the constant library term are identically zero")
             normalized.append((power, derivative))
+        if self.exclude_terms:
+            # Beyond-Library ablation: drop declared (power, derivative) columns.
+            excluded = [(int(p), int(d)) for p, d in self.exclude_terms]
+            missing = sorted(set(excluded) - set(normalized))
+            if missing:
+                raise ValueError(f"excluded WSINDy terms are not in the declared library: {missing}")
+            normalized = [term for term in normalized if term not in excluded]
         if not normalized:
             raise ValueError("the WSINDy library must contain at least one term")
         if len(set(normalized)) != len(normalized):

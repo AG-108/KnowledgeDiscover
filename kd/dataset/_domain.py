@@ -99,10 +99,11 @@ def spatial_blocks(points, depth=4):
     return labels, regions
 
 
-def constitutive_instance_specs(name):
+def constitutive_instance_specs(name, *, root=None):
     """Stable source-based instance identities, available before loading rows."""
     subdir, pattern = SOLID_SUBDIRS[name]
-    directory = ROOT / "data/solid" / subdir
+    root = Path(root) if root is not None else ROOT
+    directory = root / "data/solid" / subdir
     files = sorted(directory.glob(pattern))
     if not files:
         raise FileNotFoundError(f"No constitutive data matching {directory / pattern}")
@@ -115,14 +116,14 @@ def constitutive_instance_specs(name):
         "instance": f"{name}/{key}", "source_key": key, "source_stems": stems,
         "source_instance_id": f"{name}/{key}",
         "source_asset_ids": [
-            (directory / (stem + (".pkl" if name == "solid_hardening" else ".xlsx"))).relative_to(ROOT).as_posix()
+            (directory / (stem + (".pkl" if name == "solid_hardening" else ".xlsx"))).relative_to(root).as_posix()
             for stem in stems],
         "material_id": None, "material_study_id": None,
         "identity_status": "source grouping only; physical material/study not reconciled",
     } for key, stems in sorted(instances.items())]
 
 
-def load_constitutive_instances(name, *, instances=None):
+def load_constitutive_instances(name, *, instances=None, root=None):
     """One law per source material/condition; never an unidentified global law.
 
     DIF is split by observed strain-rate values within each source curve.
@@ -136,7 +137,7 @@ def load_constitutive_instances(name, *, instances=None):
         load_solid_strain_stress_dataset,
     )
 
-    specs = constitutive_instance_specs(name)
+    specs = constitutive_instance_specs(name, root=root)
     if instances is not None:
         selected = set(instances)
         unknown = selected - {s["instance"] for s in specs}
@@ -146,7 +147,7 @@ def load_constitutive_instances(name, *, instances=None):
     loaders = {"solid_dif": load_solid_dif_dataset,
                "solid_strain_stress": load_solid_strain_stress_dataset,
                "solid_hardening": load_solid_hardening_dataset}
-    raw = loaders[name]()
+    raw = loaders[name](root=root)
     raw_groups = np.asarray(raw.groups, dtype=str)
     material = (np.array([g.rsplit("_curve", 1)[0] for g in raw_groups])
                 if name == "solid_hardening" else raw_groups)
@@ -223,3 +224,44 @@ def load_domain_field(name):
                                  "coordinate_units": source_evidence(name)["units"],
                                  "boundary": "unknown"}
     return dataset
+
+
+def point_cloud_to_regular_grid(
+    arr,
+    t_col=0,
+    x_col=1,
+    u_col=2,
+    nx=512,
+    round_t_decimals=10,
+    x_margin_ratio=0.02,
+):
+    """Interpolate WaveBreaking samples on the common spatial interval.
+
+    Return time, space and values in (time, space) order. Group samples by
+    rounded time and average duplicate positions before interpolation.
+    """
+    arr = np.asarray(arr, dtype=float)
+    arr = arr[np.all(np.isfinite(arr), axis=1)]
+    t = np.round(arr[:, t_col], round_t_decimals)
+    t_grid = np.unique(t)
+    profiles = []
+    for ti in t_grid:
+        rows = arr[t == ti]
+        order = np.argsort(rows[:, x_col])
+        x, inverse, counts = np.unique(
+            rows[order, x_col], return_inverse=True, return_counts=True
+        )
+        total = np.zeros_like(x)
+        np.add.at(total, inverse, rows[order, u_col])
+        profiles.append((x, total / counts))
+
+    left = max(float(x[0]) for x, _ in profiles)
+    right = min(float(x[-1]) for x, _ in profiles)
+    if left >= right:
+        raise ValueError(
+            f"No common x range across time steps: common_x_min={left}, common_x_max={right}"
+        )
+    margin = x_margin_ratio * (right - left)
+    x_grid = np.linspace(left + margin, right - margin, nx)
+    u_grid = np.array([np.interp(x_grid, x, u) for x, u in profiles])
+    return t_grid, x_grid, u_grid

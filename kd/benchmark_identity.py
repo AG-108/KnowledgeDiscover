@@ -74,7 +74,7 @@ def file_digest(path):
 
 def source_fingerprint(root):
     root = Path(root)
-    paths = [root / "run_benchmark.py", root / "examples/_common.py"]
+    paths = [root / "run_benchmark.py"]
     for directory in ("kd", "scripts", "server/launch", "configs/benchmark"):
         paths.extend(path for path in (root / directory).rglob("*")
                      if path.is_file() and path.suffix in {".py", ".json", ".toml", ".sh"}
@@ -228,13 +228,14 @@ def stable_resources(policy):
     policy = copy.deepcopy(policy)
     # slots-v1 keeps its historic PID-sensitive identity; new histories separate
     # immutable resource declarations from live process bindings.
-    if policy.get("version") in {"slots-v2", "slots-v3"}:
+    if policy.get("version") in {"slots-v2", "slots-v3", "slots-v4"}:
         policy.pop("service_pids", None)
         policy.pop("service_bindings", None)
     if policy.get("version") == "slots-v3":
         # Physical bindings change across containers; the four-core allocation
         # and verified hardware profile remain scientific identity fields.
         policy["cpu_affinity"] = list(range(4) if policy["slot"] == "cpu" else range(4, 8))
+    if policy.get("version") in {"slots-v3", "slots-v4"}:
         policy["cuda_visible_devices"] = "exclusive_gpu" if policy["slot"] == "gpu" else ""
     return policy
 
@@ -366,18 +367,14 @@ def public_manifest(manifest):
 def restore_paths(cases, bindings):
     cases = copy.deepcopy(cases)
     for case in cases:
-        for parameter in ASSET_PARAMETERS:
-            value = case.get("model_params", {}).get(parameter)
-            if isinstance(value, str) and value.startswith("asset:"):
-                asset_id = value.removeprefix("asset:")
-                if asset_id not in bindings:
-                    raise ValueError(f"Missing local asset binding: {asset_id}")
-                case["model_params"][parameter] = bindings[asset_id]
-        for parameter in DATASET_ASSET_PARAMETERS:
-            value = case.get("dataset_params", {}).get(parameter)
-            if isinstance(value, str) and value.startswith("asset:"):
-                asset_id = value.removeprefix("asset:")
-                if asset_id not in bindings:
-                    raise ValueError(f"Missing local asset binding: {asset_id}")
-                case["dataset_params"][parameter] = bindings[asset_id]
+        for section, parameters in (("model_params", ASSET_PARAMETERS),
+                                    ("dataset_params", DATASET_ASSET_PARAMETERS)):
+            params = case.get(section, {})
+            for parameter in parameters:
+                value = params.get(parameter)
+                if isinstance(value, str) and value.startswith("asset:"):
+                    asset_id = value.removeprefix("asset:")
+                    if asset_id not in bindings:
+                        raise ValueError(f"Missing local asset binding: {asset_id}")
+                    params[parameter] = bindings[asset_id]
     return cases

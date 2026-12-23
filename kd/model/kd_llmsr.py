@@ -429,6 +429,7 @@ class KD_LLMSR:
         cluster_sampling_temperature_init=0.1,
         cluster_sampling_temperature_period=30000,
         random_state=None,
+        prior_text=None,
     ):
         self.endpoint = endpoint
         self.use_api = use_api
@@ -452,6 +453,10 @@ class KD_LLMSR:
         self.cluster_sampling_temperature_init = cluster_sampling_temperature_init
         self.cluster_sampling_temperature_period = cluster_sampling_temperature_period
         self.random_state = random_state
+        if prior_text is not None and (not isinstance(prior_text, str)
+                                       or any(mark in prior_text for mark in ('"""', "\n", "\r"))):
+            raise ValueError("prior_text must be one line without quotes that close the prompt docstring")
+        self.prior_text = prior_text
 
     @staticmethod
     def _variable_names(count, requested):
@@ -539,10 +544,11 @@ class KD_LLMSR:
                 values = ", ".join(f"{name}={X[row, column]:.8g}" for column, name in enumerate(names))
                 rows.append(f"{values} -> {output}={y[row]:.8g}")
             data = "Representative training observations:\n" + "\n".join(rows) + "\n"
+        prior = (self.prior_text + "\n") if self.prior_text else ""
         self._preface_ = (
             '"""\n'
             f"Find the mathematical function skeleton that represents {output}, "
-            f"given data on {inputs}.\n{data}"
+            f"given data on {inputs}.\n{prior}{data}"
             '"""\n\n\n'
             "import numpy as np\n\n"
             "#Initialize parameters\n"

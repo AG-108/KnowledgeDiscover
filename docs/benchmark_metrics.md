@@ -1,5 +1,19 @@
 # Benchmark metric protocol
 
+## 当前评分版本
+
+新建主轨任务默认使用 `4.1`。冻结清单中显式声明的 `4.0` 仍调用
+`expression-fast-v4`。下文的 2.x 记录对应早期协议或独立轨。
+
+- `expression-fast-v4.1` 按输入列顺序识别从 1 开始的 `x1`、`x2` 等变量名，已声明的列名优先。
+  支持 `ln`、`square`、`power`、`maximum`、`minimum` 和反三角函数的常用拼写。
+  表达式复杂度上限、数值探针与阈值保持不变。结构匹配忽略系数，不能证明数值等价。
+- 新建 ODE 任务默认用 `ode-rollout-v2` 解析上述写法，并在右端返回复数时拒绝积分。
+  历史对照可显式指定 `evaluation.ode_rollout.protocol = "ode-rollout-v1"`。
+  表达式评分版本和积分版本分别记录，复评时对同一组所有方法采用相同版本，保留原始失败分母。
+
+## 数据与历史协议
+
 当前工程验收见 [验收摘要](validation.md)，来源条件见 [待解决问题](data.md#source-issues)。本地开发树数据协议 `domain-v5`；服务器冻结实验仍为 `domain-v4`，两者不混用。新增轨指标 2.3；本地修复范围见[数据接入修复](data.md#domain-v5-接入修复2026-10-11)。
 
 Raw per-target records are written to `benchmark_summary.json/csv`; method/task aggregates
@@ -104,6 +118,52 @@ or failed reference validation produce an explicit abstention status. Older raw 
 fields are legacy diagnostics and are not aggregated as validated equation rollout.
 
 ## Information criteria and statistical reporting
+
+### Automatic training AIC/BIC/AICc (`training-gaussian-ic-v1`, added 2026-11-17)
+
+Computed by default for every `ok` SR/ODE/PDE row with an expression
+(`run_benchmark._apply_training_information_criteria`); disable with
+`evaluation.information_criteria = {"enabled": false}`. Auxiliary: evaluator
+failures never change the row status. Implementation:
+`kd/evaluation/information_criteria.py::expression_training_ic`.
+
+- **Observations.** SR/ODE: the shared `X_train/y_train` produced by
+  `regression_problems` (ODE target = shared finite-difference state derivative).
+  PDE: every frame of the shared `temporal_block_holdout` training view, target =
+  `np.gradient` finite-difference `u_t`, terms from the same FD namespace as
+  `pde_equation_residual`. `pdefind_nd` is scored on this common view, not on its own
+  gap-split view, so all methods of one dataset share identical observations.
+- **Likelihood.** i.i.d. Gaussian, variance profiled out:
+  `AIC = n ln(RSS/n) + n(ln 2π + 1) + 2k`, `BIC = ... + k ln n`,
+  `AICc = AIC + 2k(k+1)/(n-k-1)`, with `k = k_structural + 1` (variance).
+  This is the textbook least-squares form; the additive constant cancels in
+  within-instance differences.
+- **Free parameters (`numeric-constant-nodes-v1`).** Each numeric node of the
+  canonical SymPy form (after automatic constant folding and merging of identical
+  additive terms) except integers, rationals with denominator <= 12 and
+  integer-valued float exponents. Not a token count; structure search is not
+  penalized.
+- **Estimation.** Constants are re-optimized by `scipy.optimize.least_squares`
+  starting from the submitted values; `aic/bic/aicc` use the better (lower RSS)
+  of submitted/refit, i.e. a local MLE conditional on the structure.
+  `aic_submitted/bic_submitted/aicc_submitted` keep the as-exported score.
+  Complex-valued predictions are non-finite, never truncated to their real part.
+- **Interpretation limits.** Compare only rows with the same dataset/instance/
+  target/seed (ΔAIC, ranks). With n in the thousands to 10^5 and noise-free data,
+  the penalty is a negligible share of the score, so the criteria mostly rank
+  training residual; on PDE derivative targets an over-complete term set can beat
+  the true structure (see `results/analysis/ic_posthoc_20261117`). Exported
+  expressions can differ from the model's own predictor (e.g. gplearn protected
+  operators); the post-hoc script records this as a fidelity check.
+- SGA's native selection score (`2*AIC_ratio*k + 2 ln MSE`, no `n`) is exported as
+  `sga_native_aic`, never as `aic`.
+
+Post-hoc scoring of finished runs without refitting baselines:
+`scripts/score_information_criteria_posthoc.py` (reads each terminal row and its
+frozen `case.json`, rebuilds the same split, verifies `n_train/n_test` and the
+recomputed held-out error, writes a separate artifact).
+
+### Legacy explicit-provenance mode
 
 AIC/BIC are opt-in through dataset evaluation metadata and require a known free-parameter
 count plus a supplied log-likelihood or an explicitly declared Gaussian RSS likelihood.
@@ -269,8 +329,8 @@ pyqg scores physical s^-2 MSE/RMSE, held-out-run layer/frame NRMSE and finite co
 
 ## E1–E3 evaluation extensions
 
-Derivative metric protocol 2.1 is retained. ODE trajectory fields additionally identify
-`ode-rollout-v1`; reference controls identify `reference-v1`. The scoring configuration
+The original E1–E3 release retained derivative metric protocol 2.1. Its ODE trajectory
+fields identify `ode-rollout-v1` and reference controls identify `reference-v1`. The scoring configuration
 is part of case identity and the frozen report's protocol grouping.
 
 ODE RHS are assembled in state-variable order only after all component fits finish.
@@ -313,7 +373,15 @@ metadata remain unchanged; input hashes accompany standalone PNG/PDF figures.
 Both evaluators are opt-in and not validated for ranking. The plan recommends
 reporting them in an appendix or as future work.
 
-### PDE PIC (PyTorch reference implementation, v3)
+### PDE PIC (PyTorch reference implementation, v4)
+
+v4 (2026-11-17) changes only the accepted term grammar: any monomial in
+`u, u_x, u_xx, u_xxx, x` with non-negative integer powers (total degree <= 6),
+canonical names such as `u_x^2`, `u^2*u_x`, `u*u_x*x^2`; the historical ten names and
+their order are unchanged. Division by fields, transcendental terms and non-finite
+coefficients remain abstentions. The numerical PIC composition is unchanged; the
+version bump invalidates v3 reference caches. On experiment 1 this raises parseable
+PDE rows from 120/165 to 155/165.
 
 Implements the Physics-informed Information Criterion of Xu et al. (2022) as
 `PIC = r_loss * p_loss` (not the legacy additive parsimony score). Enabled only
@@ -334,7 +402,8 @@ plus costs and ANN diagnostics. PIC failures never change the baseline's status.
 
 Deviations from the official `PIC_PDE_discovery.py`
 (<https://github.com/woshixuhao/PIC_code>, accessed 2026-09-21): only scalar 1D
-`u_t = Theta c` with terms `1, u, u_x, u_xx, u_xxx, u*u_x, u*u_xx, u*u_xxx, u^2, u^3`;
+`u_t = Theta c` with monomial terms (v3: `1, u, u_x, u_xx, u_xxx, u*u_x, u*u_xx,
+u*u_xxx, u^2, u^3` only);
 `tanh` or sine activations (no rational activation or equation-specific convergence
 procedure); explicit TLS sign convention; windows follow the author's ten
 half-range windows shifted by range/20 but sample one fixed grid; underdetermined

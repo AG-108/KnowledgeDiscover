@@ -331,7 +331,7 @@ def test_real_checked_evolution_load(name):
 
 
 @pytest.mark.parametrize("name", list(STEADY_SPECS))
-def test_all_twelve_steady_files_load_or_explicit_source_block(name):
+def test_retained_steady_files_load_or_explicit_source_block(name):
     try:
         d = load_dataset(name)
     except ValueError as exc:
@@ -340,31 +340,20 @@ def test_all_twelve_steady_files_load_or_explicit_source_block(name):
         assert not hasattr(d, "t")
         assert d.values.shape[1] == d.n_response
         assert targets(d) == declared_targets(name)
-        if name == "tlc_steady_lid_driven":
-            assert d.protocol_metadata["known_parameters"] == {"Re": 100}
-            assert len(d.spatial_vars) == 2
 
 
-def test_new_task_targets_setup_failure_and_independent_fit_units(monkeypatch):
-    c = case("implicit_pde", "tlc_steady_ns2d")
-    specs = b._prepare_targets(c)
-    assert [s["target"] for s in specs] == ["momentum_u", "momentum_v"]
-    assert all(s["data_metadata"]["auxiliary_fields"] == ["p"] for s in specs)
+def test_scalar_target_setup_failure_keeps_expected_terminal(monkeypatch):
+    c = case("implicit_pde", "laplace_disk")
 
     def bad(_):
         raise FileNotFoundError("asset absent")
         yield
 
     monkeypatch.setattr(b, "_load_instances", bad)
-    specs = b._prepare_targets(c)
-    assert len(specs) == 2 and all(s["preparation_row"]["target_manifest_complete"] for s in specs)
-    assert all(s["preparation_row"]["status"] == "error" for s in specs)
-
-
-def test_known_constraint_does_not_become_discovery_target():
-    d = load_dataset("tlc_steady_ns2d")
-    assert len(targets(d)) == 2 and "continuity" not in [t.key for t in targets(d)]
-    assert d.protocol_metadata["known_constraints"]
+    [spec] = b._prepare_targets(c)
+    assert spec["target"] == "implicit_relation"
+    assert spec["preparation_row"]["target_manifest_complete"]
+    assert spec["preparation_row"]["status"] == "error"
 
 
 def test_harmonic_analytic_equation_discovery_not_single_truth_column():
@@ -442,10 +431,13 @@ def test_supplied_continuity_is_excluded_from_implicit_discovery():
     assert model.diagnostics_["ambiguous"]
 
 
-def test_anchored_poisson_does_not_discover_copy_of_constant_forcing():
+@pytest.mark.parametrize("library_version", ["legacy-v1", "nonlinear-diffusion-v2"])
+def test_anchored_poisson_does_not_discover_copy_of_constant_forcing(library_version):
     d = steady_fixture(2, True)
     c = case("implicit_pde", "laplace_disk")
+    c["model_params"]["library_version"] = library_version
     result = run(d, next(problems(d, c)), c)
+    assert result["method_provenance"]["library_version"] == library_version
     assert "1" not in result["details"]["discovery"]["support"]
     assert set(result["details"]["discovery"]["support"]) == {"u_xx", "u_yy"}
     eq = result["equation_expression"]
@@ -455,13 +447,13 @@ def test_anchored_poisson_does_not_discover_copy_of_constant_forcing():
 
 def test_new_equation_timeout_keeps_next_rhs_and_resume_terminal(monkeypatch, tmp_path):
     # Use a verified analytic domain: source-blocked observations now terminate in planning.
-    c = case("implicit_pde", "tlc_steady_ns2d")
+    c = case("implicit_pde", "laplace_disk")
     axis = np.linspace(0, 1, 11)
     data = SteadyPDEDataset(
         "analytic", np.zeros((3, 11, 11)), coords={"x": axis, "y": axis},
         state_vars=("u", "v", "p"), geometry={"verified": True, "kind": "box",
                                              "bounds": [[0, 1], [0, 1]]},
-        equation_targets=declared_targets("tlc_steady_ns2d"),
+        equation_targets=[EquationTarget(f"momentum_{f}", f, 0, "implicit") for f in ("u", "v")],
     )
     monkeypatch.setattr(b, "_load_instances", lambda _: iter([("analytic", data)]))
     specs = b._prepare_targets(c)
@@ -493,21 +485,16 @@ def test_new_equation_timeout_keeps_next_rhs_and_resume_terminal(monkeypatch, tm
     assert calls == ["momentum_u", "momentum_v"]
 
 
-def test_real_tlc_symbols_units_and_pressure_denominator():
-    for name in ("tlc_heat_longtime", "tlc_heat_multiscale_lesspoints"):
-        d = load_dataset(name)
-        assert d.state_vars == ["u"]
-        assert d.protocol_metadata["field_units"] == {"u": "K"}
-        assert [t.key for t in targets(d)] == ["u_t"]
-    d = load_dataset("tlc_ns_long")
-    assert d.state_vars == ["u", "v", "p"]
-    assert [t.key for t in targets(d)] == ["u_t", "v_t"]
+def test_wdwake_keeps_both_evolution_targets():
     assert [t.key for t in targets(load_dataset("wdwake"))] == ["u_t", "v_t"]
 
 
 def test_metric_versions_do_not_pool_legacy_and_new_residual_normalizations():
     modern = b._base_row(case())
     legacy_case = case("pdefind", "heat")
+    # The current runner defaults to v4; this fixture explicitly represents an
+    # archived v2.1 row to test that residual normalizations remain separate.
+    legacy_case["metric_protocol_version"] = "2.1"
     legacy = b._base_row(legacy_case)
     assert modern["metric_protocol_version"] == "2.2"
     assert legacy["metric_protocol_version"] == "2.1"

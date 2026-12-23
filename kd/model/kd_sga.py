@@ -27,6 +27,8 @@ class KD_SGA(BaseEstimator):
         use_metadata=False,
         delete_edges=False,
         division_mode="protected",
+        excluded_operators=(),
+        excluded_terminals=(),
     ):
         """Initialize parameters that map directly to SolverConfig."""
         # Assign parameters explicitly so the wrapper remains easy to inspect.
@@ -44,6 +46,8 @@ class KD_SGA(BaseEstimator):
         self.use_metadata = use_metadata
         self.delete_edges = delete_edges
         self.division_mode = division_mode
+        self.excluded_operators = tuple(excluded_operators or ())
+        self.excluded_terminals = tuple(excluded_terminals or ())
 
     def fit(self, problem_name: str):
         """Discover a PDE for one of the solver built-in problem names."""
@@ -66,6 +70,8 @@ class KD_SGA(BaseEstimator):
             use_metadata=self.use_metadata,
             delete_edges=self.delete_edges,
             division_mode=self.division_mode,
+            excluded_operators=self.excluded_operators,
+            excluded_terminals=self.excluded_terminals,
         )
 
         # Construct the context and preprocess the selected field.
@@ -94,6 +100,7 @@ class KD_SGA(BaseEstimator):
         problem_name: Optional[str] = None,
         context_cls: Optional[Type] = None,
         solver_cls: Optional[Type] = None,
+        derivatives=None,
     ):
         """Discover a PDE from a GridPDEDataset instance."""
         from kd.dataset import (
@@ -131,9 +138,13 @@ class KD_SGA(BaseEstimator):
             use_metadata=self.use_metadata,
             delete_edges=self.delete_edges,
             division_mode=self.division_mode,
+            excluded_operators=self.excluded_operators,
+            excluded_terminals=self.excluded_terminals,
             **solver_kwargs,
         )
 
+        if derivatives is not None:
+            config.reference_derivatives = derivatives
         context = actual_context_cls(config)
         solver = actual_solver_cls(config)
         best_pde, best_score = solver.run(context)

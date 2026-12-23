@@ -8,7 +8,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 
 # Global plot configuration
 PLOT_STYLE = {
@@ -41,50 +40,33 @@ def configure_plotting(style: dict = None, cmap: str = None):
         DEFAULT_CMAP = cmap
 
 
-def plot_training_loss(model, output_dir: str = None):
-    """Plot training loss curve.
-
-    Args:
-        model: DLGA model containing train_loss_history
-        output_dir: Output directory path
-    """
-    # Configure style
-    plt.figure(figsize=(10, 5))
-    plt.plot(model.train_loss_history, color="#1f77b4", linewidth=2)
-    plt.xlabel("Training Epoch")
-    plt.ylabel("Training Loss (MSE)")
-    plt.grid(True, linestyle="--", alpha=0.5)
-
+def _finish_plot(output_dir, filename, **save_options):
     if output_dir:
-        # Create directory
-        viz_dir = Path(output_dir)
-        viz_dir.mkdir(exist_ok=True)
-        plt.savefig(viz_dir / "training_loss.png", dpi=300)
+        directory = Path(output_dir)
+        directory.mkdir(exist_ok=True)
+        plt.savefig(directory / filename, **save_options)
     else:
         plt.show()
     plt.close()
+
+
+def _plot_loss(history, label, output_dir, **style):
+    plt.figure(figsize=(10, 5))
+    plt.plot(history, linewidth=2, **style)
+    plt.xlabel("Training Epoch")
+    plt.ylabel(f"{label} Loss (MSE)")
+    plt.grid(True, linestyle="--", alpha=0.5)
+    _finish_plot(output_dir, f"{label.lower()}_loss.png", dpi=300)
+
+
+def plot_training_loss(model, output_dir: str = None):
+    """Plot the training loss curve."""
+    _plot_loss(model.train_loss_history, "Training", output_dir, color="#1f77b4")
 
 
 def plot_validation_loss(model, output_dir: str = None):
-    """Plot validation loss curve.
-
-    Args:
-        model: DLGA model containing val_loss_history
-        output_dir: Output directory path
-    """
-    plt.figure(figsize=(10, 5))
-    plt.plot(model.val_loss_history, color="#ff7f0e", linewidth=2, alpha=0.8)
-    plt.xlabel("Training Epoch")
-    plt.ylabel("Validation Loss (MSE)")
-    plt.grid(True, linestyle="--", alpha=0.5)
-
-    if output_dir:
-        viz_dir = Path(output_dir)
-        viz_dir.mkdir(exist_ok=True)
-        plt.savefig(viz_dir / "validation_loss.png", dpi=300)
-    else:
-        plt.show()
-    plt.close()
+    """Plot the validation loss curve."""
+    _plot_loss(model.val_loss_history, "Validation", output_dir, color="#ff7f0e", alpha=0.8)
 
 
 def plot_residual_analysis(model, X_train, y_train, u_true, u_pred, output_dir: str = None):
@@ -105,10 +87,11 @@ def plot_residual_analysis(model, X_train, y_train, u_true, u_pred, output_dir: 
     # Calculate training point predictions
     device = next(model.Net.parameters()).device
 
+    import torch
+
     with torch.no_grad():
         x = torch.as_tensor(X_train, dtype=torch.float32, device=device)
         train_pred = model.Net(x).detach().cpu().numpy().ravel()
-        # train_residuals = y_train - train_pred
     train_residuals = y_train.flatten() - train_pred.flatten()
 
     sc = plt.scatter(
@@ -143,13 +126,7 @@ def plot_residual_analysis(model, X_train, y_train, u_true, u_pred, output_dir: 
     plt.ylabel("Probability Density", fontsize=10)
     plt.title("Residual Distribution", pad=8)
 
-    if output_dir:
-        viz_dir = Path(output_dir)
-        viz_dir.mkdir(exist_ok=True)
-        plt.savefig(viz_dir / "residual_analysis.png", dpi=300, bbox_inches="tight")
-    else:
-        plt.show()
-    plt.close()
+    _finish_plot(output_dir, "residual_analysis.png", dpi=300, bbox_inches="tight")
 
 
 def plot_pde_comparison(x, t, u_true, u_pred, output_dir: str = None):
@@ -186,13 +163,7 @@ def plot_pde_comparison(x, t, u_true, u_pred, output_dir: str = None):
         ax2.set(title="Predicted Solution", xlabel="Time (Predicted Solution)")
         fig.colorbar(mesh2, ax=ax2, label="u(x,t)")
 
-        if output_dir:
-            viz_dir = Path(output_dir)
-            viz_dir.mkdir(exist_ok=True)
-            plt.savefig(viz_dir / "pde_comparison.png")
-        else:
-            plt.show()
-        plt.close()
+        _finish_plot(output_dir, "pde_comparison.png")
 
 
 def plot_equation_terms(
@@ -266,13 +237,7 @@ def plot_equation_terms(
                 xlabel=f"{color_var} Value", ylabel="Density", title=f"{color_var} Distribution"
             )
 
-        if output_dir:
-            viz_dir = Path(output_dir)
-            viz_dir.mkdir(exist_ok=True)
-            plt.savefig(viz_dir / filename)
-        else:
-            plt.show()
-        plt.close()
+        _finish_plot(output_dir, filename)
 
 
 def plot_evolution(model, output_dir: str = None):
@@ -336,13 +301,7 @@ def plot_evolution(model, output_dir: str = None):
         )
         ax2.grid(True, linestyle="--", alpha=0.5)
 
-        if output_dir:
-            viz_dir = Path(output_dir)
-            viz_dir.mkdir(exist_ok=True)
-            plt.savefig(viz_dir / "evolution_analysis.png", dpi=300, bbox_inches="tight")
-        else:
-            plt.show()
-        plt.close()
+        _finish_plot(output_dir, "evolution_analysis.png", dpi=300, bbox_inches="tight")
 
         # Print evolution statistics
         print("\nEvolution Analysis Summary:")
@@ -460,13 +419,7 @@ def plot_optimization_analysis(model, output_dir: str = None):
         ax2.set_title("Fitness Evolution")
         ax2.grid(True, linestyle="--", alpha=0.5)
 
-        if output_dir:
-            viz_dir = Path(output_dir)
-            viz_dir.mkdir(exist_ok=True)
-            plt.savefig(viz_dir / "optimization_analysis.png", dpi=300, bbox_inches="tight")
-        else:
-            plt.show()
-        plt.close()
+        _finish_plot(output_dir, "optimization_analysis.png", dpi=300, bbox_inches="tight")
 
         # Print detailed analysis summary (avoid index out of range)
         print("\nOptimization Analysis Summary:")
@@ -525,13 +478,7 @@ def plot_time_slices(x, t, u_true, u_pred, slice_times, output_dir: str = None):
             if i == len(slice_times) // 2:
                 ax.legend()
 
-        if output_dir:
-            viz_dir = Path(output_dir)
-            viz_dir.mkdir(exist_ok=True)
-            plt.savefig(viz_dir / "time_slices_comparison.png", dpi=300)
-        else:
-            plt.show()
-        plt.close()
+        _finish_plot(output_dir, "time_slices_comparison.png", dpi=300)
 
 
 def plot_derivative_relationships(model, top_n_terms: int = 4, output_dir: str = None):
@@ -616,13 +563,7 @@ def plot_derivative_relationships(model, top_n_terms: int = 4, output_dir: str =
 
     plt.tight_layout(rect=[0, 0.03, 1, 0.95])
 
-    if output_dir:
-        viz_dir = Path(output_dir)
-        viz_dir.mkdir(exist_ok=True)
-        plt.savefig(viz_dir / "derivative_relationships.png", dpi=300)
-    else:
-        plt.show()
-    plt.close()
+    _finish_plot(output_dir, "derivative_relationships.png", dpi=300)
 
 
 def plot_pde_parity(model, title: str = "Parity Plot for Discovered PDE", output_dir: str = None):
@@ -688,10 +629,4 @@ def plot_pde_parity(model, title: str = "Parity Plot for Discovered PDE", output
         # Ensure the plot has a 1:1 aspect ratio
         ax.set_aspect("equal", "box")
 
-        if output_dir:
-            viz_dir = Path(output_dir)
-            viz_dir.mkdir(exist_ok=True)
-            plt.savefig(viz_dir / "pde_parity_plot.png")
-        else:
-            plt.show()
-        plt.close()
+        _finish_plot(output_dir, "pde_parity_plot.png")

@@ -11,7 +11,7 @@ from typing import Callable, Mapping, Optional, Tuple
 import numpy as np
 
 
-PIC_IMPLEMENTATION_VERSION = "pic-xu-2022-torch-v3"
+PIC_IMPLEMENTATION_VERSION = "pic-xu-2022-torch-v4"  # v4: general monomial grammar
 
 
 class PICError(ValueError):

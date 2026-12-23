@@ -74,6 +74,10 @@ def segments_valid(origin, destinations, geometry):
     good = np.ones(len(destinations), dtype=bool)
     if geometry is None or geometry.get("verified") is not True:
         raise ValueError("Scatter geometry/regions must be explicitly verified")
+    if geometry.get("kind") == "masked_cartesian_observations":
+        from ._masked_observations import masked_rectangle_guard
+
+        return masked_rectangle_guard(geometry)(origin, destinations)
     if geometry.get("kind") not in {"box", "disk", "annulus"}:
         raise ValueError("Unsupported geometry guard")
     holes = list(geometry.get("holes", []))
@@ -133,9 +137,15 @@ class LocalPolynomial:
         regions = None if region_ids is None else np.asarray(region_ids)
         if regions is not None and regions.shape != (len(self.points),):
             raise ValueError("Region labels disagree with point count")
+        if (geometry or {}).get("kind") == "masked_cartesian_observations":
+            from ._masked_observations import masked_rectangle_guard
+
+            segment_guard = masked_rectangle_guard(geometry)
+        else:
+            segment_guard = lambda origin, destinations: segments_valid(origin, destinations, geometry)
         for index, ids in enumerate(neighbors_array):
             ids = np.atleast_1d(ids)
-            allowed = segments_valid(self.points[index], self.points[ids], geometry)
+            allowed = segment_guard(self.points[index], self.points[ids])
             if regions is not None:
                 allowed &= regions[ids] == regions[index]
             ids = ids[allowed]

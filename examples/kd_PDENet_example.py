@@ -1,16 +1,12 @@
-import os
-
 import numpy as np
 from _common import bootstrap_project_root
 
-project_root = bootstrap_project_root()
+bootstrap_project_root()
 
-from kd.dataset import load_wake_equation
+from kd.dataset import load_dataset
 from kd.model.kd_pdenet import PDENetModel
 
-DATA_DIR = os.path.join(project_root, "kd", "dataset", "WDwake")
-
-dataset = load_wake_equation(DATA_DIR, ["TI8_U.npy", "TI8_V.npy"])
+dataset = load_dataset("wdwake")
 
 model = PDENetModel(
     derivative_order=3,

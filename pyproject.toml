@@ -24,6 +24,7 @@ dev = [
 operon = ["pyoperon==0.6.1; python_version >= '3.10'"]
 benchmark = ["gplearn==0.4.2", "scikit-learn==1.6.1"]
 neural = ["torch==2.5.1", "tensorboard==2.18.0"]
+chromatography = ["openpyxl==3.1.5", "rdkit==2024.9.6"]
 
 [build-system]
 requires = ["setuptools>=61.0"]
@@ -40,6 +41,8 @@ namespaces = false
   "data/*.csv",
   "data/*.npy",
   "data/*.txt",
+  "data/chromatography/*.xlsx",
+  "data/chromatography/LICENSE",
 ]
 "kd.model.llmsr" = ["LICENSE", "UPSTREAM.md"]
 "kd.model.PDENet2.aTEAM" = ["LICENSE"]

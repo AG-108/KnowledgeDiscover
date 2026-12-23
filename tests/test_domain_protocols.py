@@ -7,7 +7,6 @@ import pandas as pd
 import pytest
 
 import run_benchmark as benchmark
-from examples._common import point_cloud_to_regular_grid
 from kd.dataset import (
     GridPDEDataset,
     ScatterPDEDataset,
@@ -27,7 +26,7 @@ def case(name, model="gplearn", **kwargs):
     return benchmark.build_experiments(catalog, models=[model], datasets=[name], **kwargs)[0]
 
 
-def test_cartesian_tlc_preserves_permuted_values_and_channel_order(tmp_path):
+def test_cartesian_field_csv_preserves_permuted_values_and_channel_order(tmp_path):
     points = np.array([[2, 3], [1, 2], [2, 2], [1, 3]])
     table = {"X": points[:, 0], "Y": points[:, 1]}
     for t in (0, 1, 2):
@@ -56,7 +55,7 @@ def test_cyt_blocks_use_only_coordinates_and_hold_out_whole_regions(monkeypatch)
     x, y = np.meshgrid(np.arange(16), np.arange(16), indexing="ij")
     raw = {key: np.ones(x.size) for key in _base._CYT_COLUMNS}
     raw.update(X=x.ravel(), Y=y.ravel(), Mut=(x+y).ravel())
-    monkeypatch.setattr(_base, "load_cyt_flowfeature_raw", lambda _: raw)
+    monkeypatch.setattr(_base, "load_cyt_flowfeature_raw", lambda _, *, root=None: raw)
     dataset = _base.load_cyt_dataset()
     original = dataset.groups.copy()
     problem = next(benchmark.regression_problems(dataset, case("cyt_flatplate")))
@@ -82,7 +81,7 @@ def test_constitutive_materials_are_separate_and_dif_cannot_leak(monkeypatch, tm
     y = np.arange(len(X), dtype=float)
     groups = np.array([f"material_{m}_curve{r}" for m in ("a", "b") for r in range(3) for _ in range(4)])
     raw = TabularRegressionDataset("pooled", X, y, variable_names=["strain", "strain_rate", "DIF"], groups=groups)
-    monkeypatch.setattr(_base, "load_solid_hardening_dataset", lambda: raw)
+    monkeypatch.setattr(_base, "load_solid_hardening_dataset", lambda *, root=None: raw)
     instances = list(_domain.load_constitutive_instances("solid_hardening"))
     assert [name for name, _ in instances] == ["solid_hardening/material_a", "solid_hardening/material_b"]
     for i, (_, dataset) in enumerate(instances):
@@ -102,10 +101,10 @@ def test_task_metadata_changes_identity_and_separates_results():
     assert catalog["cyt_flatplate"]["scientific_task"] == "turbulence_closure"
     assert catalog["solid_dif"]["scientific_task"] == "constitutive_law"
     assert catalog["heat"]["reference_status"] == "unknown"
-    assert "green_laplace" in catalog and "tlc_steady_poisson_3d" in catalog
+    assert "green_laplace" in catalog
     assert "green_negative_helmholtz_data2" in excluded
     assert catalog["green_laplace"]["task"] == "green"
-    assert catalog["tlc_steady_poisson_3d"]["task"] == "steady_pde"
+    assert catalog["laplace_disk"]["task"] == "steady_pde"
     assert len([r for r in pending_datasets() if r["dataset"].startswith("dso_file_")]) == 0
     assert len([n for n in catalog if n.startswith("dso_file_")]) == 25
     first = case("Koza-2")
@@ -134,24 +133,6 @@ def test_wake_source_validation_is_required_even_on_equal_spacing():
     dataset = GridPDEDataset("Wake", None, None, 0, coords=coords, usol=np.zeros((2, 5, 5, 6)))
     with pytest.raises(benchmark.SkipCase, match="physical coordinates"):
         benchmark.prepare_pde(dataset, "pdenet")
-
-
-@pytest.mark.external_data("kd/dataset/data/tlc/burgers/burgers1d.csv",
-                           "kd/dataset/data/tlc/heat/heat_longtime.csv",
-                           "kd/dataset/data/tlc/heat/heat_multiscale_lesspoints.csv")
-def test_three_real_tlc_grids_are_restored_without_interpolation():
-    for name, shape in [("tlc_burgers1d", (1, 101, 11)), ("tlc_heat_longtime", (1, 16, 12, 501)),
-                        ("tlc_heat_multiscale_lesspoints", (1, 300, 10, 26))]:
-        dataset = load_dataset(name)
-        assert dataset.usol.shape == shape
-        assert dataset.protocol_metadata["interpolated"] is False
-        if name == "tlc_burgers1d":
-            prepared = benchmark.prepare_pde(dataset, "pdefind")
-            train, test, _ = benchmark.temporal_block_holdout(prepared, 0.2)
-            assert train.t[-1] == test.t[0]  # only shared initial condition
-        else:
-            with pytest.raises(benchmark.SkipCase, match="anisotropic"):
-                benchmark.prepare_pde(dataset, "pdenet")
 
 
 @pytest.mark.external_data("kd/dataset/data/Heat_equation.mat", "kd/dataset/data/burgers.mat",
@@ -219,7 +200,7 @@ def test_cyt_test_target_perturbation_preserves_training_arrays(monkeypatch):
     x, y = np.meshgrid(np.arange(16), np.arange(16), indexing="ij")
     raw = {key: np.ones(x.size) for key in _base._CYT_COLUMNS}
     raw.update(X=x.ravel(), Y=y.ravel(), Mut=(x+y).ravel().astype(float))
-    monkeypatch.setattr(_base, "load_cyt_flowfeature_raw", lambda _: raw)
+    monkeypatch.setattr(_base, "load_cyt_flowfeature_raw", lambda _, *, root=None: raw)
     first = _base.load_cyt_dataset()
     problem = next(benchmark.regression_problems(first, case("cyt_flatplate")))
     held_out = np.isin(first.groups, problem["metadata"]["test_groups"])
@@ -346,27 +327,10 @@ def test_cartesian_multichannel_validation_preserves_evidence():
 
 def test_wave_projection_never_interpolates_across_time():
     rows = np.array([[t, x, 2*x+t] for t in range(6) for x in np.linspace(0, 1, 8)])
-    _, _, original = point_cloud_to_regular_grid(rows, nx=12)
+    _, _, original = _domain.point_cloud_to_regular_grid(rows, nx=12)
     rows[rows[:, 0] >= 4, 2] += 10000
-    _, _, changed = point_cloud_to_regular_grid(rows, nx=12)
+    _, _, changed = _domain.point_cloud_to_regular_grid(rows, nx=12)
     np.testing.assert_array_equal(original[:4], changed[:4])
-
-
-@pytest.mark.external_data("kd/dataset/data/tlc/burgers/burgers1d.csv")
-def test_real_tlc_csv_row_permutation_has_identical_field(tmp_path):
-    import pandas as pd
-    original = load_dataset("tlc_burgers1d")
-    path = _domain.ROOT / "data/tlc/burgers/burgers1d.csv"
-    table = pd.read_csv(path)
-    shuffled = tmp_path / "permuted.csv"
-    table.sample(frac=1, random_state=13).to_csv(shuffled, index=False, float_format="%.17g")
-    # Compare both serializations so CSV parser roundoff is the same.
-    ordered = tmp_path / "ordered.csv"
-    table.to_csv(ordered, index=False, float_format="%.17g")
-    baseline = _base.load_csv_tlc(ordered, return_dataset=True, grid_if_cartesian=True)
-    changed = _base.load_csv_tlc(shuffled, return_dataset=True, grid_if_cartesian=True)
-    np.testing.assert_array_equal(baseline.usol, changed.usol)
-    assert original.usol.shape == changed.usol.shape
 
 
 def test_training_sample_cap_cannot_remove_rate_variation():
@@ -422,3 +386,26 @@ def test_rubber_official_split_holds_out_parameter_combinations():
     assert train_conditions.isdisjoint(test_conditions)
     assert set(train.X[:, 1]) == set(test.X[:, 1])
     assert set(test.X[:, 2]).issubset(train.X[:, 2])
+
+
+def test_wave_projection_averages_duplicates_and_uses_common_interval():
+    rows = [
+        [1, 3, 8], [0, 0, 1], [1, 1, 4], [0, 2, 3],
+        [0, 1, 6], [0, 1, 2], [1, 2, np.nan],
+    ]
+    t, x, values = _domain.point_cloud_to_regular_grid(rows, nx=3, x_margin_ratio=0)
+    np.testing.assert_array_equal(t, [0, 1])
+    np.testing.assert_array_equal(x, [1, 1.5, 2])
+    np.testing.assert_array_equal(values, [[4, 3.5, 3], [4, 5, 6]])
+
+
+@pytest.mark.parametrize("name, shape", [("Burgers", (256, 201)), ("chafee-infante", (301, 200))])
+def test_legacy_regular_data_uses_packaged_files_outside_checkout(name, shape, tmp_path, monkeypatch):
+    pytest.importorskip("pyDOE")
+    from kd.data import RegularData
+
+    monkeypatch.chdir(tmp_path)
+    data = RegularData(name)
+    data.load_data()
+    assert data.u.shape == data.ut.shape == shape
+    assert data.X[0].shape == (shape[0], 1)

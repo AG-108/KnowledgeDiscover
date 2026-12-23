@@ -35,13 +35,16 @@ def slot_for_model(model):
 
 def slot_policy(slot, *, cpus=None, gpu="0", memory_limit_mb=28_000_000_000 / (1024 ** 2),
                 sample_interval=0.05, service_pids=(), service_identity=None, service_bindings=None,
-                hardware_profile=None):
+                hardware_profile=None, bind_affinity=True):
     if slot not in {"cpu", "gpu"}:
         raise ValueError(f"Invalid resource slot: {slot!r}")
-    cpus = list(range(4) if slot == "cpu" else range(4, 8)) if cpus is None else list(cpus)
-    if (len(cpus) != 4 or len(set(cpus)) != 4
-            or any(isinstance(c, bool) or not isinstance(c, int) or c < 0 for c in cpus)):
-        raise ValueError("Each D2 slot needs four distinct non-negative CPU indices")
+    if bind_affinity:
+        cpus = list(range(4) if slot == "cpu" else range(4, 8)) if cpus is None else list(cpus)
+        if (len(cpus) != 4 or len(set(cpus)) != 4
+                or any(isinstance(c, bool) or not isinstance(c, int) or c < 0 for c in cpus)):
+            raise ValueError("Each D2 slot needs four distinct non-negative CPU indices")
+    elif cpus is not None or hardware_profile is not None:
+        raise ValueError("An unpinned slot does not take CPU indices or a fixed hardware profile")
     for key, value in (("memory_limit_mb", memory_limit_mb), ("sample_interval", sample_interval)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"Invalid {key}: {value!r}")
@@ -67,6 +70,8 @@ def slot_policy(slot, *, cpus=None, gpu="0", memory_limit_mb=28_000_000_000 / (1
                 or (slot == "gpu" and not hardware_profile.get("gpu"))):
             raise ValueError("Portable slots require an explicit CPU/GPU hardware profile")
         result.update(version="slots-v3", hardware_profile=copy.deepcopy(hardware_profile))
+    if not bind_affinity:
+        result["version"] = "slots-v4"
     return result
 
 
@@ -77,7 +82,8 @@ def validate_policy(policy):
                            sample_interval=policy["sample_interval"], service_pids=policy["service_pids"],
                            service_identity=policy.get("service_identity"),
                            service_bindings=policy.get("service_bindings"),
-                           hardware_profile=policy.get("hardware_profile"))
+                           hardware_profile=policy.get("hardware_profile"),
+                           bind_affinity=policy.get("version") != "slots-v4")
     if policy.get("version") == "slots-v1":
         expected["version"] = "slots-v1"
     # Preserve the original C5 policy for existing immutable histories; new slot
@@ -132,7 +138,7 @@ def worker_environment(policy, environ=None, *, model=None):
 
 
 def worker_command(command, policy):
-    if not policy or os.name == "nt":
+    if not policy or policy["cpu_affinity"] is None or os.name == "nt":
         return list(command)
     taskset = shutil.which("taskset")
     if not taskset:
@@ -145,11 +151,13 @@ def validate_host(policy):
     import psutil
 
     validate_policy(policy)
-    available = psutil.Process().cpu_affinity()
-    if not set(policy["cpu_affinity"]) <= set(available):
-        raise ValueError(f"Slot CPUs {policy['cpu_affinity']} outside available affinity {available}")
-    if os.name != "nt" and not shutil.which("taskset"):
-        raise RuntimeError("D2 slot execution requires taskset on Linux")
+    cpus = policy["cpu_affinity"]
+    if cpus is not None:
+        available = psutil.Process().cpu_affinity()
+        if not set(cpus) <= set(available):
+            raise ValueError(f"Slot CPUs {cpus} outside available affinity {available}")
+        if os.name != "nt" and not shutil.which("taskset"):
+            raise RuntimeError("D2 slot execution requires taskset on Linux")
     if policy.get("version") == "slots-v3":
         current = host_hardware_profile(policy["slot"], policy["cuda_visible_devices"] or "0")
         if current != policy["hardware_profile"]:
@@ -159,7 +167,7 @@ def validate_host(policy):
         bindings = {binding["pid"]: binding for binding in policy.get("service_bindings", [])}
         if pid in bindings and process.create_time() != bindings[pid]["create_time"]:
             raise ValueError(f"Service PID {pid} was reused by a different process")
-        if set(process.cpu_affinity()) != set(policy["cpu_affinity"]):
+        if cpus is not None and set(process.cpu_affinity()) != set(cpus):
             raise ValueError(f"Service PID {pid} must already be bound to the GPU slot CPUs")
 
 

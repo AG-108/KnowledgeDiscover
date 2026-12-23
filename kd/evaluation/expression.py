@@ -116,7 +116,7 @@ def _normalize_pretty_expression(text):
     return text if text.isascii() else None
 
 
-def expression_sympy(text, variable_names=()):
+def expression_sympy(text, variable_names=(), *, aliases=None):
     """Convert common baseline expression formats to one SymPy expression."""
     import sympy as sp
 
@@ -136,12 +136,15 @@ def expression_sympy(text, variable_names=()):
             return prefix
     except (TypeError, ValueError, IndexError):
         return None
-    symbols = {name: sp.Symbol(name) for name in variable_names}
-    for index, name in enumerate(variable_names):
-        symbols[f"X{index}"] = symbols[name]
-        symbols[f"x_{index}"] = symbols[name]
-    if len(variable_names) == 1:
-        symbols["x"] = symbols[variable_names[0]]
+    if aliases is None:
+        symbols = {name: sp.Symbol(name) for name in variable_names}
+        for index, name in enumerate(variable_names):
+            symbols[f"X{index}"] = symbols[name]
+            symbols[f"x_{index}"] = symbols[name]
+        if len(variable_names) == 1:
+            symbols["x"] = symbols[variable_names[0]]
+    else:
+        symbols = {token: sp.Symbol(name) for token, name in aliases.items()}
     for compact, expanded in {
         "ut": "u_t",
         "ux": "u_x",
@@ -152,7 +155,8 @@ def expression_sympy(text, variable_names=()):
         "uyyy": "u_yyy",
         "uxy": "u_xy",
     }.items():
-        symbols[compact] = symbols.get(expanded, sp.Symbol(expanded))
+        if aliases is None or compact not in symbols:
+            symbols[compact] = symbols.get(expanded, sp.Symbol(expanded))
     functions = {
         "add": lambda a, b: a + b,
         "sub": lambda a, b: a - b,

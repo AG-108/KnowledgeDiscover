@@ -1,6 +1,6 @@
 from _common import bootstrap_project_root
 
-project_root = bootstrap_project_root()
+bootstrap_project_root()
 
 import numpy as np
 

@@ -8,7 +8,7 @@
 *.yaml text eol=lf
 *.json text eol=lf
 *.txt text eol=lf
-*.bat text eol=crlf
+*.bat text=auto eol=crlf
 *.ps1 text eol=crlf
 *.mat binary
 *.npy binary
@@ -22,3 +22,6 @@
 # Byte-pinned upstream fixtures (SHA-256 in kd/dataset/_core_sources.py); keep original CRLF bytes.
 kd/dataset/data/benchmarks.csv -text
 kd/dataset/data/function_sets.csv -text
+# Preserve existing upstream bytes when staging benchmark changes.
+kd/dataset/data/Diffusion_equation.txt -text
+kd/model/**/*.py text=auto eol=lf whitespace=cr-at-eol

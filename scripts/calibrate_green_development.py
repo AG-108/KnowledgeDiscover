@@ -3,19 +3,18 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import itertools
 import json
 import math
 import os
 from pathlib import Path
-import random
 import sys
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.calibrate_ode_sindy_development import digest, write
+from kd.benchmark_store import read_json  # noqa: E402
+from scripts._calibration import digest, rank_by_nrmse, run_worker, run_trial, write  # noqa: E402
 
 DATASETS = (
     "green_advection", "green_helmholtz", "green_negative_helmholtz",
@@ -92,20 +91,7 @@ def development_split(dataset, seed):
 
 
 def rank_candidates(rows, expected_per_candidate):
-    ranking = []
-    for index in sorted({row["config_index"] for row in rows}):
-        selected = [row for row in rows if row["config_index"] == index]
-        valid = [row for row in selected if row["status"] == "ok"
-                 and row.get("validation_nrmse") is not None
-                 and math.isfinite(row["validation_nrmse"])
-                 and row.get("expression_complexity") is not None]
-        failures = expected_per_candidate - len(valid)
-        loss = sum(math.log10(max(row["validation_nrmse"], 1e-12))
-                   + 0.1 * row["expression_complexity"] for row in valid)
-        ranking.append(dict(config_index=index, valid=len(valid), expected=expected_per_candidate,
-                            failures=failures,
-                            loss=(loss + 6 * failures) / expected_per_candidate))
-    return sorted(ranking, key=lambda row: (row["failures"], row["loss"], row["config_index"]))
+    return rank_by_nrmse(rows, expected_per_candidate, "validation_nrmse")
 
 
 def worker(job_path):
@@ -114,7 +100,7 @@ def worker(job_path):
     from kd.benchmark_execution import PhaseClock, fit_call
     from kd.dataset._green import load_green
 
-    job = json.loads(job_path.read_text())
+    job = read_json(job_path)
     clock = PhaseClock(job_path.parent / "phase.json",
                        started=float(os.environ["KD_BENCHMARK_STARTED"]), policy=job["policy"])
     try:
@@ -148,11 +134,11 @@ def worker(job_path):
 
 
 def probe(output, models):
-    from kd.benchmark_execution import execution_policy, supervise
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_identity import source_fingerprint
-    from kd.benchmark_resources import validate_host, worker_command
+    from kd.benchmark_resources import validate_host
 
-    protocol = json.loads((output / "protocol.json").read_text())
+    protocol = read_json(output / "protocol.json")
     if list(models) != protocol["models"]:
         raise ValueError("Probe models must match the immutable protocol")
     if source_fingerprint(ROOT)["sha256"] != protocol["source_fingerprint"]["sha256"]:
@@ -174,24 +160,9 @@ def probe(output, models):
                    policy=execution_policy(15, setup_timeout=120, score_timeout=60,
                                            resource_policy=slot),
                    case=copy.deepcopy(protocol["templates"][model]))
-        directory = output / "probes" / digest(job)
-        directory.mkdir(parents=True, exist_ok=True)
-        write(directory / "job.json", job)
-        outcome = supervise(
-            worker_command([sys.executable, str(Path(__file__).resolve()),
-                            "--worker", str(directory / "job.json")], slot),
-            cwd=directory, log_path=directory / "run.log",
-            phase_path=directory / "phase.json", policy=job["policy"],
-            device=slot["slot"], model=model,
-        )
-        if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-            result = dict(status="resource_limit" if outcome["resource_limit"] else
-                          "timeout" if outcome["timeout_phase"] else "error")
-        elif (directory / "worker_result.json").exists():
-            result = json.loads((directory / "worker_result.json").read_text())
-        else:
-            result = dict(status="error", error="Missing probe worker result")
-        result.update(model=model, dataset=dataset_name, seed=seed, supervision=outcome)
+        result = run_worker(output / "probes" / digest(job), __file__, job, slot["slot"],
+                            slot=slot, missing="Missing probe worker result")
+        result.update(model=model, dataset=dataset_name, seed=seed)
         checks[model] = result
         write(output / "probe_summary.json", {"checks": checks, "formal_run_ready": False})
     if any(result["status"] != "ok" for result in checks.values()):
@@ -253,19 +224,19 @@ def prepare(output, models):
 
 
 def run(output, models):
-    from kd.benchmark_execution import case_lock, execution_policy, supervise
+    from kd.benchmark_execution import execution_policy
     from kd.benchmark_identity import asset_fingerprints, source_fingerprint
-    from kd.benchmark_resources import validate_host, worker_command
+    from kd.benchmark_resources import validate_host
     from kd.dataset._green import load_green
 
     output = output.resolve()
-    protocol = json.loads((output / "protocol.json").read_text())
+    protocol = read_json(output / "protocol.json")
     if list(models) != protocol["models"]:
         raise ValueError("Run models must match the immutable protocol")
     probe_path = output / "probe_summary.json"
     if not probe_path.is_file():
         raise ValueError("Run the bounded deployment probe before Green calibration")
-    probe_checks = json.loads(probe_path.read_text()).get("checks", {})
+    probe_checks = read_json(probe_path).get("checks", {})
     if set(probe_checks) != set(models) or any(row.get("status") != "ok" for row in probe_checks.values()):
         raise ValueError("Green deployment probes must pass before calibration")
     if source_fingerprint(ROOT)["sha256"] != protocol["source_fingerprint"]["sha256"]:
@@ -273,8 +244,9 @@ def run(output, models):
     for model in models:
         slot = protocol["resource_slots"][model]
         validate_host(slot)
-    catalog, _ = __import__("run_benchmark").dataset_catalog()
-    cases = [row for model in models for row in __import__("run_benchmark").build_experiments(
+    import run_benchmark as runner
+    catalog, _ = runner.dataset_catalog()
+    cases = [row for model in models for row in runner.build_experiments(
         catalog, tasks=("green",), models=[model], datasets=list(DATASETS), profile="full")]
     actual_assets = asset_fingerprints(ROOT, cases)[0]
     if actual_assets != protocol["assets"]:
@@ -286,12 +258,11 @@ def run(output, models):
 
     def trial(model, index, dataset_name, seed, stage):
         slot = protocol["resource_slots"][model]
-        template = copy.deepcopy(protocol["templates"][model])
+        case = copy.deepcopy(protocol["templates"][model])
         parameters = copy.deepcopy(protocol["candidate_parameters"][model][index])
         if model == "green_dso":
             parameters["seed"] = seed
             parameters["device"] = "cuda:0"
-        case = template
         split = splits[(dataset_name, seed)]
         seconds = protocol[stage]["seconds"]
         policy = execution_policy(seconds, setup_timeout=120, score_timeout=60,
@@ -299,48 +270,20 @@ def run(output, models):
         job = dict(model=model, config_index=index, dataset=dataset_name, seed=seed,
                    stage=stage, parameters=parameters, split=split,
                    policy=policy, case=case)
-        directory = output / "trials" / digest(job)
-        directory.mkdir(parents=True, exist_ok=True)
-        terminal = directory / "result.json"
-        with case_lock(directory):
-            if terminal.exists():
-                return json.loads(terminal.read_text())
-            if (directory / "worker.json").exists():
-                raise RuntimeError(f"Interrupted Green worker requires audit: {directory}")
-            write(directory / "job.json", job)
-            outcome = supervise(
-                worker_command([sys.executable, str(Path(__file__).resolve()),
-                                "--worker", str(directory / "job.json")], slot),
-                cwd=directory, log_path=directory / "run.log",
-                phase_path=directory / "phase.json", policy=policy, device=slot["slot"],
-                model=model,
-            )
-            if outcome["resource_limit"] or outcome["timeout_phase"] or outcome["returncode"]:
-                result = dict(status="resource_limit" if outcome["resource_limit"] else
-                              "timeout" if outcome["timeout_phase"] else "error")
-            elif (directory / "worker_result.json").exists():
-                result = json.loads((directory / "worker_result.json").read_text())
-            else:
-                result = dict(status="error", error="Missing worker result")
-            result.update(model=model, config_index=index, dataset=dataset_name,
-                          seed=seed, stage=stage, trial_id=directory.name,
-                          supervision=outcome)
-            write(terminal, result)
-            print(f"{model} {stage} c{index} {dataset_name} s{seed}: "
-                  f"{result['status']} {result.get('validation_nrmse')}", flush=True)
-            return result
+        fields = dict(model=model, config_index=index, dataset=dataset_name, seed=seed, stage=stage)
+        return run_trial(output / "trials" / digest(job), __file__, job, slot["slot"],
+                         fields, slot=slot)
 
     all_rows = []
     expected_keys = set()
     for model in models:
-        rows = []
+        ranking = []
         for stage in ("screen", "confirm"):
             spec = protocol[stage]
             indices = range(8) if stage == "screen" else [row["config_index"] for row in ranking[:2]]
             stage_rows = []
             for index, dataset_name, seed in itertools.product(indices, DATASETS, spec["split_seeds"]):
                 row = trial(model, index, dataset_name, seed, stage)
-                rows.append(row)
                 stage_rows.append(row)
                 all_rows.append(row)
                 expected_keys.add((model, stage, index, dataset_name, seed))

@@ -1,6 +1,7 @@
 """Observed forcing/response inverse operators; references are scoring only."""
 
 import ast
+import json
 from pathlib import Path
 
 import numpy as np
@@ -127,7 +128,49 @@ class GreenOperatorDataset:
         }
 
 
-def load_green(name, *, root=None):
+class IndependentGreenOperatorDataset(GreenOperatorDataset):
+    """Keep exposed source splits for training; score only fresh external pairs."""
+
+    def __init__(self, original, forcing, response, manifest):
+        self.n_exposed = original.F.shape[1]
+        self.independent_manifest = dict(manifest)
+        self.original = original
+        super().__init__(
+            original.name, original.x, original.xi,
+            np.concatenate((original.F, forcing), axis=1),
+            np.concatenate((original.U, response), axis=1), original.u_hom,
+            reference=original.reference,
+            metadata={**original.protocol_metadata,
+                      "green_protocol_version": "green-independent-v2",
+                      "independent_test_manifest": self.independent_manifest,
+                      "training_exposure": "all original source columns previously exposed in development",
+                      "external_test_role": "fresh frozen batch, never used for selection; shared across case seeds"},
+        )
+        if forcing.shape[1] != 100:
+            raise ValueError("Independent protocol requires the frozen 100-column batch")
+
+    def split(self, seed=0):
+        source = self.original.split(seed)
+        source["exposed_diagnostic_test"] = source["test"]
+        source["test"] = list(range(self.n_exposed, self.F.shape[1]))
+        source["protocol"] = "original_60_20_training_validation_external100_test_v2"
+        source["forcing_identity"] = "original family column index or independent NPZ SHA/column index"
+        source["forcing_ids"] += [
+            self.independent_manifest["npz_sha256"] + f"/column_{i:04d}"
+            for i in range(100)
+        ]
+        return source
+
+    def training_view(self, split):
+        train, val = set(split["train"]), set(split["validation"])
+        if (not train or not val or train & val
+                or any(i < 0 or i >= self.n_exposed for i in train | val)
+                or len(train) != len(split["train"]) or len(val) != len(split["validation"])):
+            raise ValueError("Independent test columns must never enter fit or validation")
+        return super().training_view(split)
+
+
+def load_green(name, *, root=None, independent_test=False):
     from scipy.io import loadmat
 
     spec = GREEN_SPECS[name]
@@ -142,7 +185,7 @@ def load_green(name, *, root=None):
     if hom.shape != (len(x), 1):
         raise ValueError("Source U_hom layout must be (n_x,1), no free test baseline")
     ref = str(d["ExactGreen"].reshape(-1)[0]) if "ExactGreen" in d else None
-    return GreenOperatorDataset(
+    original = GreenOperatorDataset(
         name,
         x,
         xi,
@@ -163,6 +206,21 @@ def load_green(name, *, root=None):
             "forcing_alignment": "source column index shared within family; noise changes F and U; source generator not retained",
         },
     )
+    if not independent_test:
+        return original
+    if not {"IndependentF", "IndependentU", "IndependentManifestJSON"} <= d.keys():
+        raise ValueError("Independent protocol requires new forcing/response and a generation manifest")
+    manifest = json.loads(str(d["IndependentManifestJSON"].reshape(-1)[0]))
+    if (manifest.get("version") != "green-independent-python-collocation-v1"
+            or "green_" + manifest.get("family", "") != name
+            or manifest.get("role") != "independent_test_only_no_selection"
+            or not re_full_sha256(manifest.get("npz_sha256", ""))):
+        raise ValueError("Independent Green manifest does not identify this frozen family")
+    return IndependentGreenOperatorDataset(original, d["IndependentF"], d["IndependentU"], manifest)
+
+
+def re_full_sha256(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
 def reference_kernel(expression, x, xi):

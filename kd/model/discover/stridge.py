@@ -176,6 +176,33 @@ def build_tree(traversal):
 
     return node
 
+def unsafe_execute_with_reference(traversal, u, x, *, derivatives):
+    from kd.model.pde_reference_expression import DERIVATIVE_ORDERS, Term, evaluate
+
+    if not any(token.name in DERIVATIVE_ORDERS for token in traversal):
+        return unsafe_execute(traversal, u, x)
+
+    tokens = iter(traversal)
+
+    def convert():
+        token = next(tokens)
+        if token.state_var is not None:
+            return Term("u")
+        if token.input_var is not None:
+            return Term("x")
+        if not token.arity:
+            return Term("constant", constant=token())
+        return Term(token.name, tuple(convert() for _ in range(token.arity)))
+
+    with np.errstate(all="log"):
+        try:
+            term = convert()
+            result = evaluate(term, u[0], x[0], derivatives)
+        finally:
+            invalid, error_node, error_type = invalid_log.update()
+    return result, invalid, error_node, error_type
+
+
 def build_tree_new(traversal):
     """Recursively builds tree from pre-order traversal"""
 

@@ -75,7 +75,8 @@ def test_every_pde_adapter_is_present_in_both_fde_configs():
             assert row["benchmark_role"] == "diagnostic"
             assert row["recovery_eligible"] is False
             assert row["metric_protocol_version"] == (
-                "2.2" if c["model"] in {"pdefind_nd", "implicit_pde"} else "2.1"
+                "2.2" if c["model"] in {"pdefind_nd", "implicit_pde"}
+                else benchmark.METRIC_PROTOCOL_VERSION
             )
     defaults = benchmark.build_experiments(catalog)
     assert not any(c["dataset"] in FDE_PDE_SPECS for c in defaults)

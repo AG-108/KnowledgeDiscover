@@ -1,6 +1,7 @@
 """A5/A6 independent numeric, leakage, source and execution acceptance."""
 
 import copy
+from collections import Counter
 import subprocess
 import sys
 from pathlib import Path
@@ -330,9 +331,13 @@ def test_new_protocol_isolation_and_default_queue_preserved():
     assert modern["green_protocol_version"] == "green-v1"
     catalog, _ = b.dataset_catalog()
     cases = b.build_experiments(catalog, profile="full")
-    # 3311 / 3024 before the three 2026-10-16 PDE datasets (13 PDE methods each, no SISSO).
-    assert len(cases) == 3350
-    assert len([c for c in cases if c["model"] != "sisso"]) == 3063
+    # The retired TLC simulations contributed 9 time series and 9 steady fields.
+    # Count tasks separately so a missing case cannot be hidden by another track.
+    assert Counter(c["task"] for c in cases) == {
+        "sr": 274 * 10, "ode": 13 * 12, "pde": 25 * 13, "steady_pde": 3,
+    }
+    assert len({c["dataset"] for c in cases}) == 315
+    assert sum(c["model"] == "sisso" for c in cases) == 274 + 13
     assert all(not catalog[c["dataset"]].get("opt_in") for c in cases)
     assert [c["model"] for c in b.build_experiments(catalog, datasets=["green_laplace"])] == [
         "green_dso",

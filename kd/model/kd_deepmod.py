@@ -45,6 +45,7 @@ class KD_DeepMoD:
         sparsity_interval: int = 200,
         pde_weight: float = 0.1,
         lbfgs_steps: int = 0,
+        exclude_terms=None,
     ):
         self.hidden_layers = tuple(hidden_layers)
         self.poly_order = poly_order
@@ -67,6 +68,9 @@ class KD_DeepMoD:
         self.sparsity_interval = sparsity_interval
         self.pde_weight = pde_weight
         self.lbfgs_steps = lbfgs_steps
+        self.exclude_terms = tuple(exclude_terms or ())
+        if self.exclude_terms and training_variant != "scheduled":
+            raise ValueError("exclude_terms (Beyond-Library ablation) requires training_variant='scheduled'")
 
     def _to_coordinates_and_targets(self, dataset: Any):
         if hasattr(dataset, "get_data"):

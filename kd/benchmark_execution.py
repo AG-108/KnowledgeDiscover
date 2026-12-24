@@ -84,6 +84,20 @@ def case_lock(directory):
     """An OS lock is released even when the orchestrator/container is killed."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    # A case directory is stable across atomic record replacements. On POSIX
+    # lock its inode directly for new cases. Honor existing file locks as well.
+    if os.name == "posix" and directory.parent.name == "cases" and not (directory / ".lock").exists():
+        import fcntl
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise RuntimeError(f"Case is already running: {directory}") from exc
+            yield
+        finally:
+            os.close(fd)
+        return
     with (directory / ".lock").open("a+b") as stream:
         stream.seek(0, 2)
         if stream.tell() == 0:

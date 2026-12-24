@@ -2,7 +2,7 @@
 
 This is a separate, versioned scoring artifact.  It never refits a baseline and
 never modifies source result rows: it reads each selected terminal row's
-expression plus the frozen ``case.json`` next to it, rebuilds the training data
+expression plus the frozen case configuration, rebuilds the training data
 with the same loader/split code, and writes new files under ``--output``.
 
 Reconstruction checks per row (recorded, never silently ignored):
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import math
 import sys
@@ -40,13 +41,14 @@ from kd.benchmark_identity import canonical_case  # noqa: E402
 from kd.benchmark_identity import file_digest as sha256  # noqa: E402
 from kd.benchmark_noise import array_hash, pde_observations  # noqa: E402
 from kd.benchmark_preparation import prepare_pde, temporal_block_holdout  # noqa: E402
+from kd.benchmark_record import RECORD, case_rows, read_record, terminal_inputs  # noqa: E402
 from kd.benchmark_sampling import input_directory, pde_from_view, requires_clean_field  # noqa: E402
 
 SCRIPT_VERSION = "ic-posthoc-v3-frozen-fields"
 SOURCE_FILES = (
     "run_benchmark.py", "kd/evaluation/information_criteria.py",
     "kd/metrics/pic_torch.py", "kd/metrics/physics_informed.py",
-    "scripts/score_information_criteria_posthoc.py",
+    "scripts/score_information_criteria_posthoc.py", "kd/benchmark_record.py",
     "kd/benchmark_noise.py", "kd/benchmark_sampling.py", "kd/benchmark_differentiation.py",
 )
 KEEP = ("name", "target_id", "task", "model", "dataset", "seed", "instance", "target",
@@ -276,6 +278,22 @@ def score_pic(row, case, train, pic_config, pic_memo):
     return result
 
 
+def selected_inputs(terminal_path, row):
+    """Accept a first terminal or its exact summary projection in a results export."""
+    case_data, terminal = terminal_inputs(terminal_path)
+    first = json.loads(terminal)
+    if first == {k: v for k, v in row.items() if k != "selected_terminal_relative"}:
+        return case_data, terminal
+    directory = terminal_path.parents[2]
+    if (directory / RECORD).is_file():
+        metadata = {"selected_terminal_relative", "original_case", "selection_policy", "selected_implementation"}
+        selected = {k: v for k, v in row.items() if k not in metadata}
+        for projected in case_rows(read_record(directory)):
+            if projected["target_id"] == first["target_id"] and projected == selected:
+                return case_data, terminal
+    raise ValueError("Selected source row differs from its immutable terminal")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", required=True)
@@ -319,14 +337,12 @@ def main():
         for index, row in enumerate(selected):
             record = {key: row.get(key) for key in KEEP}
             terminal_path = Path(args.evidence) / row["selected_terminal_relative"]
-            terminal_sha = sha256(terminal_path)
-            if json.loads(terminal_path.read_text()) != {k: v for k, v in row.items() if k != "selected_terminal_relative"}:
-                raise ValueError("Selected source row differs from its immutable terminal")
-            case_path = terminal_path.parents[2] / "case.json"
-            case = json.loads(case_path.read_text())
+            case_data, terminal = selected_inputs(terminal_path, row)
+            case = json.loads(case_data)
             cache.verify_row(row, case)
-            record.update(case_json_sha256=sha256(case_path), selected_terminal_relative=row["selected_terminal_relative"],
-                          source_terminal_sha256=terminal_sha)
+            record.update(case_json_sha256=hashlib.sha256(case_data).hexdigest(),
+                          selected_terminal_relative=row["selected_terminal_relative"],
+                          source_terminal_sha256=hashlib.sha256(terminal).hexdigest())
             if row.get("status") != "ok" or not row.get("expression"):
                 record["posthoc_status"] = "not_scored_source_row_not_ok"
                 record["reconstruction_input_status"] = "not_reconstructed_source_failure_retained"
@@ -342,8 +358,8 @@ def main():
                     record.update(posthoc_status="reconstruction_error",
                                   posthoc_error=f"{type(exc).__name__}: {exc}")
                 record["posthoc_seconds"] = time.perf_counter() - t0
-            if sha256(terminal_path) != terminal_sha:
-                raise ValueError("Source terminal changed during posthoc scoring")
+            if terminal_inputs(terminal_path) != (case_data, terminal):
+                raise ValueError("Source case or terminal changed during posthoc scoring")
             key = (record["task"], record.get("posthoc_status"), record.get("information_criterion_status"))
             counts[str(key)] = counts.get(str(key), 0) + 1
             handle.write(json.dumps(record, default=float) + "\n")

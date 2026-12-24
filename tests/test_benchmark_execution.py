@@ -110,9 +110,10 @@ def test_real_ode_targets_run_and_resume_without_rewriting(tmp_path):
     assert [row["status"] for row in rows] == ["ok", "ok"]
     assert all(row["stop_reason"] == "converged" and row["fit_seconds"] > 0 for row in rows)
     directory = tmp_path / "cases" / case["name"]
-    workers = [json.loads(path.read_text()) for path in directory.glob("targets/**/worker.json")]
+    record = json.loads((directory / "record.json").read_bytes())
+    workers = [item["attempts"][0]["worker"] for item in record["targets"]]
     assert len(workers) == 2 and workers[0]["pid"] != workers[1]["pid"]
-    original = {path: path.read_bytes() for path in directory.glob("targets/**/result.json")}
+    original = {directory / "record.json": (directory / "record.json").read_bytes()}
     assert benchmark.execute_case(case, tmp_path, timeout=10, resume=True) == rows
     assert all(path.read_bytes() == value for path, value in original.items())
 
@@ -175,7 +176,7 @@ def test_parallel_reuses_terminal_failures_without_overwriting_destination(monke
     assert parallel._reuse_results([case], tmp_path / "copy", [tmp_path / "source"], policy) == 0
     assert parallel._reuse_results([case], tmp_path / "different", [tmp_path / "source"],
                                    execution_policy(2)) == 0
-    path = tmp_path / "copy" / "cases" / case["name"] / "result.json"
+    path = tmp_path / "copy" / "cases" / case["name"] / "record.json"
     original = path.read_bytes()
     with pytest.raises(ValueError, match="timing policy"):
         parallel._run_one(case, tmp_path / "copy", 2)
@@ -298,7 +299,7 @@ def test_slot_resources_in_summary_and_resume_are_immutable(tmp_path):
     aggregates = json.loads((tmp_path / "benchmark_aggregate.json").read_text())
     assert all(a["cpu_seconds_total"] > 0 and a["gpu_occupied_seconds_total"] == 0 for a in aggregates)
     directory = tmp_path / "cases" / case["name"]
-    original = {p: p.read_bytes() for p in directory.glob("targets/**/result.json")}
+    original = {directory / "record.json": (directory / "record.json").read_bytes()}
     assert benchmark.execute_case(case, tmp_path, timeout=10, resume=True) == rows
     assert all(p.read_bytes() == data for p, data in original.items())
     changed = dict(case["resource_policy"], memory_limit_mb=100.0)

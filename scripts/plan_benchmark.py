@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 from kd.benchmark_identity import restore_paths  # noqa: E402
 from kd.benchmark_identity import verify as verify_identity  # noqa: E402
 from kd.benchmark_planning import plan_chunks  # noqa: E402
+from kd.benchmark_record import RECORD, plan_bytes  # noqa: E402
 from kd.benchmark_store import read_json, seal_matrix_plan, verify_matrix_plan  # noqa: E402
 from run_benchmark import _ensure_target_plan, case_lock, save_manifest, write_json  # noqa: E402
 
@@ -40,6 +41,8 @@ def main(argv=None):
             case_dir = directory / "cases" / case["name"]
             policy = dict(manifest["execution_policy"], resource_policy=case["resource_policy"])
             with case_lock(case_dir):
+                if (case_dir / RECORD).is_file():
+                    continue
                 if not (case_dir / "case.json").exists():
                     write_json(case_dir / "case.json", case)
                     write_json(case_dir / "execution.json", policy)
@@ -48,7 +51,7 @@ def main(argv=None):
                 _ensure_target_plan(case_dir, case, policy)
         seal_matrix_plan(directory)
     index = verify_matrix_plan(directory)
-    counts = {case["name"]: len(read_json(directory / "cases" / case["name"] / "targets.json")) for case in cases}
+    counts = {case["name"]: len(json.loads(plan_bytes(directory / "cases" / case["name"]))) for case in cases}
     plan = plan_chunks(cases, counts, manifest["execution_policy"], max_hours=args.max_hours,
                        overhead_hours=args.overhead_hours)
     plan.update(parent_matrix_hash=manifest["parent_matrix_hash"],
@@ -64,12 +67,14 @@ def main(argv=None):
         write_json(output / "runtime_asset_paths.json", bindings)
         for name in chunk["cases"]:
             # Copy the exact prepared denominator, never re-enumerate during merge.
-            source = directory / "cases" / name / "targets.json"
+            source = plan_bytes(directory / "cases" / name)
             target = output / "cases" / name / "targets.json"
             target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists() and target.read_bytes() != source.read_bytes():
-                raise ValueError("Existing shard target plan changed")
-            target.write_bytes(source.read_bytes())
+            if target.exists() or (target.parent / RECORD).exists():
+                if plan_bytes(target.parent) != source:
+                    raise ValueError("Existing shard target plan changed")
+            else:
+                target.write_bytes(source)
         chunk["manifest"] = f"chunks/{chunk['chunk_id']}/benchmark_manifest.json"
     write_json(directory / "queue_plan.json", plan)
     print(json.dumps({key: plan[key] for key in ("slots", "n_chunks", "estimate_kind")}, ensure_ascii=False))

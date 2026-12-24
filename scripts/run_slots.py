@@ -133,6 +133,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", action="append", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--case-format", choices=("json", "files"), default="json")
     parser.add_argument("--exclude-model", action="append", default=[])
     parser.add_argument("--cpu-cpus", type=_cpus, default=[0, 1, 2, 3])
     parser.add_argument("--gpu-cpus", type=_cpus, default=[4, 5, 6, 7])
@@ -229,6 +230,8 @@ def main(argv=None):
             source = source_by_name.get(case.get("source_case_name"))
             if source and source.get("resource_policy") and canonical_case(source) != canonical_case(case):
                 raise ValueError("Frozen D2 case resources/configuration changed; bind a new parent matrix")
+    manifest["case_format"] = args.case_format
+    timing["case_format"] = args.case_format
     save_manifest(output, manifest)
     write_json(output / "runtime_asset_paths.json", asset_paths)
     print(f"Selected {len(cases)} cases; D2 CPU/GPU slots; output={output}", flush=True)

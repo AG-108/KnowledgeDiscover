@@ -748,10 +748,10 @@ def test_resume_keeps_every_terminal_first_result(monkeypatch, tmp_path, status)
     mock_target_workers(monkeypatch, case, [status])
     rows = benchmark.execute_case(case, tmp_path, timeout=2)
     directory = tmp_path / "cases" / case["name"]
-    original = {path: path.read_bytes() for path in directory.glob("targets/**/*") if path.is_file()}
+    original = (directory / "record.json").read_bytes()
     monkeypatch.setattr(benchmark, "_launch_worker", lambda *a, **k: pytest.fail("reran terminal target"))
     assert benchmark.execute_case(case, tmp_path, timeout=2, resume=True) == rows
-    assert all(path.read_bytes() == value for path, value in original.items())
+    assert (directory / "record.json").read_bytes() == original
     with pytest.raises(FileExistsError, match="already attempted"):
         benchmark.execute_case(case, tmp_path, timeout=2)
     with pytest.raises(ValueError, match="timing policy"):
@@ -773,8 +773,13 @@ def test_resume_after_parent_interruption_preserves_attempts(monkeypatch, tmp_pa
     assert calls == (["i0000_t0002"] if commit_first else ["i0000_t0001", "i0000_t0002"])
     assert [row["status"] for row in rows] == ["timeout", "ok", "ok"]
     assert rows[1]["attempt"] == (1 if commit_first else 2)
-    assert all(path.read_bytes() == value for path, value in original.items())
-    assert json.loads((directory / "result.json").read_text(encoding="utf-8")) == rows
+    from kd.benchmark_record import case_rows, legacy_bytes, legacy_values, read_record
+    record = read_record(directory)
+    evidence = dict(legacy_values(record))
+    for path, value in original.items():
+        key = path.relative_to(directory).as_posix()
+        assert legacy_bytes(record, key, evidence[key]) == value
+    assert case_rows(record) == rows
 
 
 def test_target_identity_includes_instance_and_not_truth(monkeypatch, tmp_path):

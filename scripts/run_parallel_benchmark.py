@@ -29,6 +29,7 @@ from kd.benchmark_protocol import (  # noqa: E402
     read_manifests,
     validate_shared_manifests,
 )
+from kd.benchmark_record import RECORD, read_record  # noqa: E402
 from kd.benchmark_store import freeze_run, verify_freeze  # noqa: E402
 from kd.dataset._metadata import DATASET_PROTOCOL_VERSION  # noqa: E402
 from run_benchmark import (  # noqa: E402
@@ -55,11 +56,16 @@ def _reuse_results(cases: list[dict], output: Path, sources: list[Path], policy:
             continue
         for source in sources:
             candidate = source / "cases" / case["name"]
-            if not (candidate / "execution.json").exists():
+            if not candidate.is_dir():
                 continue
             with case_lock(candidate):
-                if (_load_json(candidate / "execution.json") != policy
-                        or _load_json(candidate / "case.json") != case):
+                if (candidate / RECORD).exists():
+                    record = read_record(candidate)
+                    if record["state"] != "complete" or record["execution"] != policy or record["case"] != case:
+                        continue
+                elif (not (candidate / "execution.json").exists()
+                      or _load_json(candidate / "execution.json") != policy
+                      or _load_json(candidate / "case.json") != case):
                     continue
                 with case_lock(destination):
                     if any(path.name != ".lock" for path in destination.iterdir()):
@@ -82,6 +88,7 @@ def _parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--manifest", action="append", type=Path, required=True)
     parser.add_argument("--compatibility", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--case-format", choices=("json", "files"), default="json")
     parser.add_argument("--reuse-dir", action="append", type=Path, default=[])
     parser.add_argument("--exclude-model", action="append", default=[])
     parser.add_argument("--cpu-workers", type=int, default=1,
@@ -165,6 +172,8 @@ def main(argv=None) -> int:
         }
     bindings = attach_identity(manifest, ROOT)
     cases = manifest["cases"]
+    manifest["case_format"] = args.case_format
+    timing["case_format"] = args.case_format
     save_manifest(output, manifest)
     write_json(output / "runtime_asset_paths.json", bindings)
     if (output / "benchmark_freeze.json").exists():

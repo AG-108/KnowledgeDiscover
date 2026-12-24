@@ -37,6 +37,7 @@ def mock_target_workers(monkeypatch, case, statuses, *, interrupt_at=None, commi
             row = benchmark._base_row(case, spec["instance"], spec["target"])
             row.update(status=status, expression="x1", ground_truth_expression=spec["ground_truth"],
                        target_id=spec["target_id"], attempt=int(attempt.name), execution_policy=policy)
+            row.update(benchmark.comparison_fields(case, policy))
             benchmark.write_json(attempt / "result.json", benchmark._finalize_stop_reason(row))
         if interrupt_at == index:
             raise KeyboardInterrupt

@@ -311,10 +311,10 @@ def test_real_target_worker_returns_time_limit_and_preserves_first_result(tmp_pa
     assert rows[0]["stop_reason"] == "time_limit"
     assert rows[0]["stop_reason_source"] == "generation_deadline"
     assert np.isfinite(rows[0]["test_mse"])
-    before = (tmp_path / "cases" / case["name"] / "result.json").read_bytes()
+    before = (tmp_path / "cases" / case["name"] / "record.json").read_bytes()
     assert benchmark.execute_case(case, tmp_path, timeout=0.12,
                                   setup_timeout=60, resume=True)[0]["stop_reason"] == "time_limit"
-    assert (tmp_path / "cases" / case["name"] / "result.json").read_bytes() == before
+    assert (tmp_path / "cases" / case["name"] / "record.json").read_bytes() == before
 
 
 @pytest.mark.parametrize("method", ["pysr", "pyoperon", "physo"])

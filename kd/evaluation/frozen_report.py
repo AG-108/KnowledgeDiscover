@@ -12,6 +12,7 @@ import numpy as np
 from kd.benchmark_resources import policy_hash
 from kd.benchmark_protocol import benchmark_role, comparison_fields, recovery_eligibility, validate_main_matrix
 from kd.benchmark_identity import stable_execution, stable_resources
+from kd.benchmark_record import RECORD, read_record, record_plan
 from kd.benchmark_store import validate_terminals, verify_freeze
 
 PROTOCOL = "frozen-report-v2"
@@ -89,10 +90,19 @@ def load_frozen(directory, expected_hash):
         # Case paths must remain under the supplied frozen directory.
         path = (directory / "cases" / name / "targets.json").resolve()
         path.relative_to(directory.resolve())
-        if not path.is_file():
+        if (path.parent / RECORD).is_file():
+            specs = record_plan(read_record(path.parent))
+            # Preserve the original provenance of migrated, sealed reports.
+            # verify_freeze already checked the logical targets.json bytes.
+            if path.relative_to(directory.resolve()).as_posix() not in inputs:
+                path = path.parent / RECORD
+        elif path.is_file():
+            specs = json.loads(path.read_text(encoding="utf8"))
+        else:
             raise ValueError(f"Missing target plan for {name}; denominator cannot be certified")
-        inputs[path.relative_to(directory.resolve()).as_posix()] = sha256(path)
-        specs = json.loads(path.read_text(encoding="utf8"))
+        relative = path.relative_to(directory.resolve()).as_posix()
+        if relative not in inputs:
+            inputs[relative] = sha256(path)
         seen = set()
         for spec in specs:
             target_id = spec["target_id"]

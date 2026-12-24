@@ -81,7 +81,7 @@ case 名称或方法配置 hash。两个共享字段继续保留在所有任务�
 历史 case 按原内容读取，不自动重写其参数或 hash。源码和新 case 的身份已变化，
 新运行须使用新输出目录；完整运行身份仍绑定源码、配置文件和整个矩阵，不能据此
 跨冻结快照续跑。验证范围见[精简验收](validation.md#配置与表达式接口精简2026-10-21)。
-解析后的 `device` 和参数写入 manifest、`case.json`；计时策略另存 `execution.json` 及结果行。
+解析后的 `device` 和参数写入 manifest 和 `record.json` 的 `case` 字段。计时策略见 `execution` 和各目标结果。
 执行协议为 `target-v2`，进入 case 身份哈希。新增计时选项也接受同名连字符 CLI 参数。
 T 计入适配器的 `fit` / `train` / 搜索调用；启动、数据准备与模型构造记为 setup，
 调用返回后的预测、表达式提取、指标及辅助评估记为 score。各阶段单独限时，超时终止进程树。
@@ -248,14 +248,42 @@ results/<output_dir>/
 ├── benchmark_aggregate.{csv,json}     # method/task 聚合
 ├── benchmark_seed_family.{csv,json}
 ├── benchmark_paired.{csv,json}
-└── cases/<case-name>/
-    ├── case.json / execution.json / targets.json
-    ├── result.json / partial.json                 # 合并视图
-    ├── preparation/0001/                         # 枚举阶段日志
-    └── targets/i0000_t0000/
-        ├── result.json                           # 首次终态，不覆盖
-        └── attempts/0001/{target.json,phase.json,worker.json,run.log,result.json,work/}
+├── benchmark_freeze.json             # 运行结束后的校验清单
+└── cases/<case-name>/record.json     # 每个完成的 case 一份
 ```
+
+直接打开 `record.json` 即可查看配置和结果。格式版本为 `benchmark-case-v1`。
+
+| 字段 | 含义 |
+|---|---|
+| `case`、`execution` | 原始配置和执行预算。续跑时如有路径或进程重绑定，另记实际配置 |
+| `targets[].spec` | 目标 ID、实例、因变量和枚举信息 |
+| `targets[].result` | 首次终态、表达式、指标、失败原因和 `setup_seconds`、`fit_seconds`、`score_seconds` 等计时 |
+| `targets[].attempts` | 每次尝试的进程、阶段、监督信息和 `log`。原 `log_path` 仅标识运行时位置 |
+| `preparation`、`ode_rollout` | 共享准备过程和 ODE 系统评分。统计总成本时各计一次 |
+| `views`、`formats`、`sha256` | 可重建的旧文件视图、可选的序列化差异和记录自身的校验值 |
+
+`run_benchmark.py`、`scripts/run_slots.py` 和 `scripts/run_parallel_benchmark.py` 默认使用
+`--case-format json`。只在需要旧格式的新运行上指定 `--case-format files`。
+运行中仍会写进程监督、日志和首次终态检查点，供异常中断后使用 `--resume` 恢复。
+完成时在同目录原子写入单份 JSON，回读比对后删除已收录的小文件。独立的模型产物与非空工作目录保留。
+若写出后清理中断，可再次执行下方迁移命令。读取汇总行可用
+`kd.benchmark_record.case_rows(read_record(case_dir))`，其中两个函数均来自 `kd.benchmark_record`。
+
+对已停跑的旧结果，先检查，再按需就地迁移。参数可以是运行目录、`cases` 或单个 case 的目录。
+
+```bash
+python scripts/compact_benchmark_cases.py "$RUN"
+python scripts/compact_benchmark_cases.py "$RUN" --apply
+python scripts/compact_benchmark_cases.py "$RUN" --export "$NEW_INSPECTION_DIR"
+```
+
+多批结果可加 `--recursive --workers 4`。默认只检查，`--apply` 会按 case 逐一替换。
+遇到旧文件与已写入的记录冲突时会报错，已完成的 case 可以重复检查。
+仅对确定不再续跑的历史残片使用 `--fragments`。它们标记为 `state=fragment`，不能计为完成或用于评分。
+新封存清单校验 `record.json`，已有清单继续校验重建出的旧路径内容，保留原 SHA-256。
+直接依赖旧文件路径的外部程序可用 `--export` 在源目录外的全新位置恢复 case 文件。
+该命令不复制批次级清单、汇总和模型资产。
 
 状态为 `ok`、`skipped`、`error`、`timeout`。单个 case 失败不中止后续实验；存在 `error` 或
 `timeout` 时主进程返回非零退出码。`--check-compatibility` 写出
@@ -269,14 +297,14 @@ results/<output_dir>/
 每行另有 `stop_reason`、`stop_reason_source`、`timeout_phase` 和 setup/fit/score 秒数；
 聚合输出停止原因数量及比例，语义见[指标协议](benchmark_metrics.md#resource-and-status-fields)。
 
-验证：`python -m pytest tests/test_run_benchmark.py -q`。
+验证可运行 `python -m pytest tests/test_benchmark_record.py tests/test_run_benchmark.py -q`。
 
 ### ODE 系统轨迹与参考行
 
 ODE 每个 RHS 的首次终态落盘后，runner 将同一实例的全部 RHS 组装为系统，
 在整条测试轨迹的首个观测状态上用 `solve_ivp` 积分。初值不参与误差评分。
 系统评分另用一个受 `score_timeout` 限制的进程，结果保存在
-`cases/<case>/scoring/ode_rollout/`，合并到 case/summary，不改写 target 终态。
+`record.json` 的 `ode_rollout.result`，合并到 summary，不改写 target 终态。
 评分超时与其他评分终态均可续跑复用，不自动重试；缺 RHS 时保留所有目标并 abstain。
 `overrides.evaluation.<dataset>.ode_rollout` 可显式声明固定积分器、容差和数值边界；
 设置参与 case 身份。默认 DOP853，Robertson 使用 Radau；来源真值须先通过轨迹校验。

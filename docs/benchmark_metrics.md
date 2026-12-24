@@ -160,7 +160,8 @@ failures never change the row status. Implementation:
 
 Post-hoc scoring of finished runs without refitting baselines:
 `scripts/score_information_criteria_posthoc.py` (reads each terminal row and its
-frozen `case.json`, rebuilds the same split, verifies `n_train/n_test` and the
+frozen case configuration from `record.json` or the legacy `case.json`, rebuilds
+the same split, verifies `n_train/n_test` and the
 recomputed held-out error, writes a separate artifact).
 
 ### Legacy explicit-provenance mode

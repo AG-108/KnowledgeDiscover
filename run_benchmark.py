@@ -79,6 +79,7 @@ from kd.benchmark_protocol import (
     recovery_eligibility,
     validate_main_matrix,
 )
+from kd.benchmark_record import RECORD, build_record, case_rows, publish_record, read_record
 from kd.benchmark_resources import policy_hash
 from kd.benchmark_store import freeze_run, ode_score_fields, read_json, verify_freeze
 from kd.benchmark_timing import TIMING_PROTOCOL, finalize_timing
@@ -3881,7 +3882,8 @@ def _ensure_target_plan(directory, case, policy):
 
 
 def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=5.0,
-                 setup_timeout=300.0, score_timeout=300.0, resource_policy=None, soft_deadline=True):
+                 setup_timeout=300.0, score_timeout=300.0, resource_policy=None, soft_deadline=True,
+                 case_format="json"):
     """Run isolated targets; terminal first results are immutable, including failures."""
     policy = execution_policy(timeout, timeout_grace=timeout_grace,
                               setup_timeout=setup_timeout, score_timeout=score_timeout,
@@ -3893,10 +3895,29 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
 
     if case.get("dataset_protocol_version") != DATASET_PROTOCOL_VERSION:
         raise ValueError("Legacy dataset protocol; generate a new manifest/output directory")
-    directory = (Path(output_dir) / "cases" / case["name"]).resolve()
+    case_root = (Path(output_dir) / "cases").resolve()
+    directory = (case_root / case["name"]).resolve()
+    if directory.parent != case_root or directory.name != case["name"]:
+        raise ValueError("Invalid case directory")
+    if case_format not in ("json", "files"):
+        raise ValueError("Expected case_format=json or files")
+    compact = case_format == "json"
     with case_lock(directory):
+        if (directory / RECORD).exists():
+            record = read_record(directory)
+            rows = case_rows(record)
+            if any(row.get("stop_reason") not in STOP_REASONS or
+                   row.get("execution_protocol_version") != EXECUTION_PROTOCOL_VERSION for row in rows):
+                raise ValueError(f"Invalid terminal target result in {directory / RECORD}")
+            if (stable_execution(record["execution"]) != stable_execution(policy)
+                    or canonical_case(record["case"]) != canonical_case(case)):
+                raise ValueError("Case configuration or timing policy changed; use a new output directory")
+            if not resume:
+                raise FileExistsError("Case already attempted; use --resume or a new output directory")
+            return rows
         request_path, policy_path = directory / "case.json", directory / "execution.json"
-        if policy_path.exists():
+        attempted = policy_path.exists()
+        if attempted:
             if (stable_execution(read_json(policy_path)) != stable_execution(policy)
                     or canonical_case(read_json(request_path)) != canonical_case(case)):
                 raise ValueError("Case configuration or timing policy changed; use a new output directory")
@@ -3908,8 +3929,11 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
             write_json(request_path, case)
             write_json(policy_path, policy)
         # Preserve first declarations; live PID/path rebinding is separately recorded.
-        write_json(directory / "execution_runtime.json", policy)
-        write_json(directory / "case_runtime.json", case)
+        live_case = request_path
+        if attempted or not compact:
+            live_case = directory / "case_runtime.json"
+            write_json(directory / "execution_runtime.json", policy)
+            write_json(live_case, case)
         specs = _ensure_target_plan(directory, case, policy)
         rows = []
         for spec in specs:
@@ -3920,7 +3944,7 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
                 if "preparation_row" in spec:
                     row = _finalize_stop_reason(dict(spec["preparation_row"]))
                 else:
-                    outcome = _launch_worker(directory / "case_runtime.json", attempt, policy, spec)
+                    outcome = _launch_worker(live_case, attempt, policy, spec)
                     row = _commit_target_attempt(case, spec, attempt, policy, outcome)
                 row.update(target_id=spec["target_id"], attempt=int(attempt.name),
                            execution_policy=policy)
@@ -3932,8 +3956,15 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
                 # Worker commits are already complete; do not rewrite their bytes.
                 if not (attempt / "result.json").exists():
                     write_json(attempt / "result.json", row)
-                write_json(target_dir / "result.json", row)
+                if not compact:
+                    write_json(target_dir / "result.json", row)
             rows.append(row)
+            if not compact:
+                write_json(directory / "partial.json", rows)
+        # A committed attempt is the durable checkpoint. Only the coupled ODE
+        # worker needs the full list on disk, once, after all RHS fits finish.
+        terminals = _json_safe(rows) if compact else None
+        if compact and (case["task"] == "ode" or (directory / "partial.json").exists()):
             write_json(directory / "partial.json", rows)
         preparations = sorted((directory / "preparation").glob("*/supervision.json"))
         if preparations:
@@ -3942,6 +3973,10 @@ def execute_case(case, output_dir, timeout=None, resume=False, *, timeout_grace=
                      "preparation_gpu_occupied_seconds": preparation.get("gpu_occupied_seconds")} for r in rows]
         if case["task"] == "ode":
             rows = _score_ode_outputs(directory, case, rows, policy)
+        if compact:
+            record, raw = build_record(directory, finished_rows=_json_safe(rows), terminals=terminals)
+            publish_record(directory, record, raw)
+            return case_rows(record)
         write_json(directory / "result.json", rows)
         return rows
 
@@ -4031,6 +4066,8 @@ def main(argv=None):
         "--config", type=Path, help=f"Total JSON config (default: {DEFAULT_CONFIG_FILE})"
     )
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--case-format", choices=("json", "files"), default="json",
+                        help="Completed case storage: one record.json (default) or legacy files")
     parser.add_argument("--include-reference", action="store_true",
                         help="Append scoring-only reference controls; excluded from discovery rankings")
     parser.add_argument(
@@ -4240,6 +4277,7 @@ def main(argv=None):
         "seeds": seeds,
         "timeout": timeout,
         "resume": resume_enabled,
+        "case_format": args.case_format,
         "search_space_policy_override": args.search_space_policy,
         "include_reference": args.include_reference,
         "python": sys.executable,
@@ -4275,7 +4313,7 @@ def main(argv=None):
     rows = []
     for i, case in enumerate(cases, 1):
         print(f"[{i}/{len(cases)}] {case['name']} device={case['device']}", flush=True)
-        current = execute_case(case, output, timeout=timeout, resume=resume_enabled, **timing)
+        current = execute_case(case, output, timeout=timeout, resume=resume_enabled, case_format=args.case_format, **timing)
         rows.extend(current)
         save_summary(output, rows)
         print(

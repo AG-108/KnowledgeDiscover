@@ -6,6 +6,7 @@ but cannot change previously sealed declarations, terminals or scoring records.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 from kd.benchmark_execution import atomic_bytes
 from kd.benchmark_identity import file_digest
 from kd.benchmark_protocol import digest
+from kd.benchmark_record import RECORD, case_rows, ode_score_fields, plan_bytes, read_record, record_plan, verify_inputs
 
 SCHEMA = "benchmark-freeze-v1"
 
@@ -42,30 +44,8 @@ def verify_freeze(directory, *, allow_summary_update=False):
     payload = {key: value for key, value in index.items() if key != "sha256"}
     if digest(payload) != index.get("sha256"):
         raise ValueError("Run freeze index digest mismatch")
-    for relative, expected in index["input_sha256"].items():
-        if allow_summary_update and relative == "benchmark_summary.json":
-            continue
-        path = contained(directory, relative)
-        if not path.is_file() or file_digest(path) != expected:
-            raise ValueError(f"Sealed run input changed: {relative}")
+    verify_inputs(directory, index, allow_summary_update=allow_summary_update)
     return index
-
-
-def ode_score_fields(row, data):
-    """Fields added to one terminal row from the cached system score."""
-    metric = data["metrics"].get(row["instance"], {}).get(row["target"])
-    if metric is None:
-        metric = {
-            "ode_rollout_protocol_version": data.get("ode_rollout_protocol_version", "ode-rollout-v1"),
-            "equation_rollout_status": data.get("failure_status", "abstained_incomplete_system"),
-            "equation_rollout_nrmse": None,
-        }
-    return {
-        **metric,
-        "system_score_seconds": data["times"].get("score_seconds"),
-        "system_score_cpu_seconds": data["times"].get("cpu_seconds"),
-        "system_score_gpu_occupied_seconds": data["times"].get("gpu_occupied_seconds"),
-    }
 
 
 def validate_terminals(directory, manifest, rows):
@@ -73,6 +53,7 @@ def validate_terminals(directory, manifest, rows):
     directory = Path(directory)
     cases = {case["name"]: case for case in manifest["cases"]}
     seen = set()
+    compact = {}
     for row in rows:
         key = (row.get("name"), row.get("target_id"))
         if key in seen:
@@ -81,6 +62,12 @@ def validate_terminals(directory, manifest, rows):
         if key[0] not in cases:
             raise ValueError("Summary contains a case outside the frozen matrix")
         case_dir = contained(directory, f"cases/{key[0]}")
+        if (case_dir / RECORD).is_file():
+            if key[0] not in compact:
+                compact[key[0]] = {r["target_id"]: r for r in case_rows(read_record(case_dir))}
+            if row != compact[key[0]].get(key[1]):
+                raise ValueError(f"Summary differs from first terminal/cached scoring: {key}")
+            continue
         terminal = contained(case_dir, f"targets/{key[1]}/result.json")
         if not terminal.is_file():
             raise ValueError(f"Summary lacks a first terminal record: {key}")
@@ -101,22 +88,23 @@ def seal_matrix_plan(directory):
     """Freeze all target denominators before queue splitting or any fitting."""
     directory = Path(directory)
     manifest = read_json(directory / "benchmark_manifest.json")
-    paths = [directory / "benchmark_manifest.json"]
+    inputs = {"benchmark_manifest.json": file_digest(directory / "benchmark_manifest.json")}
     targets = 0
     for case in manifest["cases"]:
         path = contained(directory, "cases/" + case["name"] + "/targets.json")
-        specs = read_json(path)
+        data = plan_bytes(path.parent)
+        specs = json.loads(data)
         ids = [spec["target_id"] for spec in specs]
         if not ids or len(ids) != len(set(ids)) or any(
                 spec.get("preparation_row", {}).get("target_manifest_complete") is False for spec in specs):
             raise ValueError(f"Cannot certify target denominator: {case['name']}")
         targets += len(specs)
-        paths.append(path)
+        inputs[path.relative_to(directory.resolve()).as_posix()] = hashlib.sha256(data).hexdigest()
     index = {"schema": "benchmark-matrix-plan-v1",
              "parent_matrix_hash": manifest.get("parent_matrix_hash"),
              "experiment_identity_hash": manifest.get("experiment_identity_hash"),
              "n_cases": len(manifest["cases"]), "n_declared_targets": targets,
-             "input_sha256": {path.relative_to(directory).as_posix(): file_digest(path) for path in paths}}
+             "input_sha256": inputs}
     index["sha256"] = digest(index)
     path = directory / "matrix_plan.json"
     if path.exists() and read_json(path) != index:
@@ -131,16 +119,16 @@ def verify_matrix_plan(directory):
     if index.get("schema") != "benchmark-matrix-plan-v1" or digest(
             {key: value for key, value in index.items() if key != "sha256"}) != index.get("sha256"):
         raise ValueError("Matrix target-plan index digest mismatch")
-    for relative, expected in index["input_sha256"].items():
-        path = contained(directory, relative)
-        if not path.is_file() or file_digest(path) != expected:
-            raise ValueError(f"Frozen matrix target plan changed: {relative}")
+    try:
+        verify_inputs(directory, index)
+    except ValueError as exc:
+        raise ValueError(f"Frozen matrix target plan changed: {exc}") from exc
     return index
 
 
 def freeze_run(directory):
     """Seal complete target plans and the available first results at run end."""
-    directory = Path(directory)
+    directory = Path(directory).resolve()
     if (directory / "benchmark_freeze.json").exists():
         verify_freeze(directory, allow_summary_update=True)
     manifest = read_json(directory / "benchmark_manifest.json")
@@ -152,15 +140,22 @@ def freeze_run(directory):
     for case in manifest["cases"]:
         case_dir = contained(directory, "cases/" + case["name"])
         plan_path = case_dir / "targets.json"
-        if not plan_path.is_file():
+        if (case_dir / RECORD).exists():
+            plan = record_plan(read_record(case_dir))
+        elif plan_path.is_file():
+            plan = read_json(plan_path)
+        else:
             raise ValueError(f"Missing target plan for {case['name']}; prepare the matrix before sealing")
-        plan = read_json(plan_path)
         ids = [spec["target_id"] for spec in plan]
         if not ids or len(ids) != len(set(ids)):
             raise ValueError("Empty or duplicate target plan")
         if any(spec.get("preparation_row", {}).get("target_manifest_complete") is False for spec in plan):
             raise ValueError("Incomplete target denominator cannot be sealed")
         declared_targets += len(plan)
+        if (case_dir / RECORD).exists():
+            paths.append(case_dir / RECORD)
+            terminal_keys.update((case["name"], tid) for tid in ids)
+            continue
         paths.append(plan_path)
         for name in ("case.json", "execution.json", "scoring/ode_rollout/result.json"):
             path = case_dir / name

@@ -181,7 +181,7 @@ SR 主轨沿用发布的 function_set；另行扩展语法时作为新协议，�
 
 已定位漏集机制：`build_experiments(datasets=["*"])` 过滤 opt_in；默认 benchmark.json 的 tasks 没有 green；旧 core_main_candidate 仅列 268 SR + 8 ODE + 3 PDE。正式方案使用**显式名称列表**，同时核对注册表和未接入资产，不依靠通配符代表“全部”。
 
-生成物位于 `results/planning/formal_next/`：
+下列文件是 2026-10 的范围草案。2026-12-24 已清理 `results/planning/formal_next/`，实际运行以各阶段冻结清单为准。
 
 - `coverage_ledger.csv`：全部 431 条，含角色、要求、文件存在性、实例/target 数。
 - `baseline_dataset_matrix.csv`：全部 9,480 对，保留不适用、待预检、配对测试等状态。

@@ -28,7 +28,7 @@ Windows Python3.10.21实际执行：**71 passed、14 warnings、20.91秒**。
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE = '1'
-& 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe' -X utf8 -B -m pytest -q -p no:cacheprovider tests/test_dataset_integration.py tests/test_kd_sga_dataset.py
+& "$HOME/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe" -X utf8 -B -m pytest -q -p no:cacheprovider tests/test_dataset_integration.py tests/test_kd_sga_dataset.py
 git diff --check
 ```
 
@@ -69,7 +69,7 @@ git diff --check
 [最终核验](../results/dataset_cleanup_20261027/final_verification.json)可用以下命令复核：
 
 ```powershell
-$datasetPython = 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe'
+$datasetPython = "$HOME/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe"
 & $datasetPython -X utf8 -B results/dataset_cleanup_20261027/verify_layout.py
 & $datasetPython -X utf8 -B -m pytest `
   tests/test_dataset_loader.py tests/test_dataset_asset_identity.py `
@@ -518,7 +518,7 @@ Linux/真实 CUDA/vLLM 部署和服务器端 HTTP 断连取消生成仍待验证
 弱形式 PDE 和方程导数支撑边界。命令：
 
 ```powershell
-$simplifyPython = 'C:/Users/22412/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe'
+$simplifyPython = "$HOME/miniconda3/envs/kd-all-baselines-py310-20260929/python.exe"
 & $simplifyPython -B -m pytest -q -p no:cacheprovider `
   tests/test_run_benchmark.py::test_selection_pairing_and_config_identity `
   tests/test_run_benchmark.py::test_repository_has_one_config_per_baseline `

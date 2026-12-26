@@ -22,6 +22,7 @@ This is a sampled numerical criterion, not a symbolic proof.
 import numpy as np
 
 VERSION = "rewrite-tolerant-recovery-v1"
+RESCORE_VERSION = "rewrite-tolerant-recovery-v1.1"
 PROBES = 384
 SEED = 20261110
 
@@ -46,19 +47,70 @@ def _real(function, arguments, theta):
     return np.broadcast_to(np.asarray(value, dtype=float), (PROBES,))
 
 
+def _exclude_by_interval(template, variables, arguments, symbols, submitted, radii,
+                         mask, target, scale, equality_tol):
+    """A single probe can rule out the entire admissible parameter box.
+
+    Used only when squaring the initial residual overflows. Enclose the
+    canonical real expression by outward-rounded intervals. Unsupported
+    operations and inconclusive bounds cannot establish a mismatch.
+    """
+    import math
+    from mpmath import iv
+    import sympy as sp
+
+    bounds = {s: iv.mpf(float(v)) + iv.mpf([-1, 1]) * float(d)
+              for s, v, d in zip(symbols, submitted, radii)}
+
+    def enclose(node):
+        if node in bounds:
+            return bounds[node]
+        if isinstance(node, sp.Rational):
+            return iv.mpf(int(node.p)) / int(node.q)
+        if node.is_Add:
+            return sum(map(enclose, node.args))
+        if node.is_Mul:
+            return math.prod(map(enclose, node.args))
+        if node.is_Pow and node.exp.is_Integer:
+            return enclose(node.base) ** int(node.exp)
+        if node.func is sp.exp:
+            return iv.exp(enclose(node.args[0]))
+        if node.func in (sp.sin, sp.cos):
+            return iv.mpf([-1, 1])
+        raise ValueError("Unsupported interval operation")
+
+    denominator = iv.mpf(float(scale)) * iv.sqrt(int(mask.sum()))
+    for i in np.flatnonzero(mask):
+        bounds.update({v: iv.mpf(float(x[i])) for v, x in zip(variables, arguments)})
+        try:
+            bound = abs(enclose(template) - float(target[i])) / denominator
+        except (ArithmeticError, ValueError, TypeError):
+            return None
+        if bound > equality_tol:
+            lower = float(np.nextafter(float(bound.a), -np.inf))
+            if lower > equality_tol:
+                return {"rewrite_recovery": 0, "rewrite_recovery_status": "excluded_by_interval",
+                        "rewrite_recovery_probe_index": int(i),
+                        "rewrite_recovery_relative_residual_lower_bound": lower}
+    return None
+
+
 def rewrite_tolerant_recovery(expression, ground_truth, variable_names, *, rtol=0.05, atol=1e-8,
-                              equality_tol=1e-6, minimum_common=64):
+                              equality_tol=1e-6, minimum_common=64, version=VERSION):
     import sympy as sp
     from scipy.optimize import least_squares
 
     from kd.evaluation.expression import expression_sympy
     from kd.evaluation.information_criteria import parameterize_constants
 
-    result = {"rewrite_recovery": None, "rewrite_recovery_version": VERSION,
+    if version not in (VERSION, RESCORE_VERSION):
+        raise ValueError(f"Unknown rewrite version: {version}")
+    revised = version == RESCORE_VERSION
+    result = {"rewrite_recovery": None, "rewrite_recovery_version": version,
               "rewrite_recovery_rtol": rtol}
     try:
-        found = expression_sympy(expression, variable_names)
-        truth = expression_sympy(ground_truth, variable_names)
+        found = expression_sympy(expression, variable_names, elementwise_extrema=revised)
+        truth = expression_sympy(ground_truth, variable_names, elementwise_extrema=revised)
         if found is None or truth is None:
             return {**result, "rewrite_recovery_status": "unparsed"}
         template, symbols, submitted = parameterize_constants(found)
@@ -74,6 +126,9 @@ def rewrite_tolerant_recovery(expression, ground_truth, variable_names, *, rtol=
         target = _real(g, arguments, [])
         start = _real(f, arguments, submitted)
         mask = np.isfinite(target) & np.isfinite(start)
+        if revised:
+            result.update(rewrite_recovery_common_probes=int(mask.sum()),
+                          rewrite_recovery_free_constants=len(submitted))
         if int(mask.sum()) < minimum_common:
             return {**result, "rewrite_recovery_status": "insufficient_common_domain"}
         scale = max(float(np.sqrt(np.mean(target[mask] ** 2))), 1e-12)
@@ -83,6 +138,16 @@ def rewrite_tolerant_recovery(expression, ground_truth, variable_names, *, rtol=
             return np.where(np.isfinite(r), r, 1e6)
 
         theta = np.asarray(submitted, dtype=float)
+        if revised:
+            if not np.isfinite(scale):
+                return {**result, "rewrite_recovery_status": "nonfinite_target_scale"}
+            with np.errstate(over="ignore", invalid="ignore"):
+                rss = np.sum(((start[mask] - target[mask]) / scale) ** 2)
+            if not np.isfinite(rss):
+                exclusion = _exclude_by_interval(
+                    template, variables, arguments, symbols, theta, rtol * np.abs(theta) + atol,
+                    mask, target, scale, equality_tol)
+                return {**result, **(exclusion or {"rewrite_recovery_status": "residual_overflow"})}
         if len(theta):
             fit = least_squares(residual, theta, method="trf", x_scale="jac",
                                 xtol=1e-15, ftol=1e-15, gtol=1e-15, max_nfev=200 * (len(theta) + 1))

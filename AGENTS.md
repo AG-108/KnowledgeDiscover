@@ -18,6 +18,14 @@ comparisons suitable for academic publication.
 - Distinguish implemented features from validated features.
 - Never fabricate tests, results, or completion claims.
 
+## Workspace Hygiene
+
+- Keep reusable tests in `tests/` and tools in `scripts/`. Use a temporary
+  directory for one-off checks and remove it when finished.
+- Keep final deliverables easy to find. Bundle logs, intermediate tables,
+  and reproduction files together. Verify the archive before removing
+  duplicate working copies. Preserve paths used by active tools.
+
 ## Scientific Integrity
 
 For any change affecting experiments:
@@ -40,6 +48,11 @@ After completing a substantive task, report:
 6. How could this change affect scientific conclusions?
 
 Provide file paths, commands, and evidence.
+
+When experiment progress, reproducibility, or open blockers change,
+update the local `STATUS.md` before handing off. Date the evidence,
+summarize completed plans, and link to the detailed records.
+Keep `STATUS.md` out of Git.
 
 ## Researcher Handoff
 

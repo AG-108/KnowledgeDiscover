@@ -116,7 +116,7 @@ def _normalize_pretty_expression(text):
     return text if text.isascii() else None
 
 
-def expression_sympy(text, variable_names=(), *, aliases=None):
+def expression_sympy(text, variable_names=(), *, aliases=None, elementwise_extrema=False):
     """Convert common baseline expression formats to one SymPy expression."""
     import sympy as sp
 
@@ -182,6 +182,11 @@ def expression_sympy(text, variable_names=(), *, aliases=None):
         "tanh": sp.tanh,
         "pi": sp.pi,
     }
+    if elementwise_extrema:
+        # NumPy's binary operators broadcast scalars. SymPy Max/Min instead
+        # compile to a reduction over a potentially ragged array.
+        for name in ("maximum", "minimum"):
+            functions[name] = sp.Function(name, nargs=2)
     text = re.sub(r"\b(?:numpy|np|math)\.", "", text).replace("^", "**")
     try:
         return sp.sympify(text, locals={**functions, **symbols})

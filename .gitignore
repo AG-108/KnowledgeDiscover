@@ -49,39 +49,62 @@ nosetests.xml
 /site/
 .ipynb_checkpoints/
 
-# Local configuration, credentials and private operational notes
-/.local/
+# Private working files, research drafts and reports
+.local/
 /STATUS.md
 /docs/history/
-/*[0-9].[0-9]*-[0-9]*.pdf
 /docs/reports/
-# Research planning, results write-ups and qualification material stay local (2026-10-20)
 /docs/paper/
 /docs/agent_handoff.md
 /docs/benchmark.xmind
 /docs/benchmark_results_*.md
 /reports/
+/*.pdf
+/*.docx
+/*.pptx
+/*.xmind
+/.agents/
 /.codex/
 /.claude/
 /codex-session-*.md
-.env
-.env.*
-!.env.example
-!.env.template
-*.local.env
+
+# Local settings and credentials
+*.env
+*.env.*
+!*.env.example
+!*.env.template
+.envrc
 *.local.json
 *.local.yaml
 *.local.yml
+.aws/
+.ssh/
+sshkey/
+*known_hosts*
+authorized_keys
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
 *.pem
 *.key
+*.ppk
 *.p12
 *.pfx
-id_rsa
-id_ed25519
+.git-credentials
 .pypirc
 .netrc
 credentials.json
 secrets.json
+
+# Only these shared files belong in server/env/. Put host settings in .local/.
+!/server/env/
+/server/env/*
+!/server/env/activate_kd_cpu.sh
+!/server/env/activate_kd_server.sh
+!/server/env/server.env.example
+/server/local/
+/server/private/
 
 # Experiment outputs and downloaded model assets
 /results/
@@ -149,4 +172,3 @@ Desktop.ini
 # Historical local automation
 /workflow/
 /agent.md
-/sshkey/
